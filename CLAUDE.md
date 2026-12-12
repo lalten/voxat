@@ -83,6 +83,13 @@ The user's bar is native macOS polish (System Settings style). Rex's Settings wi
 - New menu bar status items land behind the notch on a crowded bar; the app seeds
   `NSStatusItem Preferred Position DenoiseStatus` so it starts near the clock.
 
+## Releases
+
+`.github/workflows/release.yml`, manual (`workflow_dispatch`): bump/explicit version → `scripts/build-app.sh`
+(`VERSION`, `BUILD_NUMBER` env; defaults: latest `v*` tag, commit count) → `scripts/make-dmg.sh` → tag + GitHub
+Release. `dry_run` = artifact only; use it to test workflow changes. Must run on a macOS 26+ runner (SDK stamp).
+Ad-hoc signed, not notarized (no Developer ID yet).
+
 ## Repo
 
 Private: github.com/logaretm/denoise, branch `main`. Clone with `--recursive` (BlackHole submodule).

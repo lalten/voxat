@@ -39,6 +39,17 @@ Then pick **Denoise Mic** as the microphone in your apps.
 The driver can be reinstalled or removed from the Driver pane, or with
 `sudo scripts/install-driver.sh` / `sudo scripts/uninstall-driver.sh`.
 
+## Releases
+
+Run **Actions → Release → Run workflow** on GitHub (or `gh workflow run release.yml -f bump=minor`).
+Pick a bump (patch/minor/major) from the latest `v*` tag or type an exact version. The workflow
+builds on a macOS 26 runner, tags `vX.Y.Z`, and publishes a GitHub Release with `Denoise-X.Y.Z.dmg`.
+Tick **dry_run** to only build the DMG as a workflow artifact.
+
+Locally: `VERSION=1.2.3 scripts/build-app.sh && scripts/make-dmg.sh` → `build/Denoise-1.2.3.dmg`.
+
+Builds are ad-hoc signed, not notarized: on first launch, right-click the app → **Open**.
+
 ## Layout
 
 | Path | What |

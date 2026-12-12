@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump from the latest v* tag
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: Exact version instead (e.g. 1.0.0); overrides bump
+        type: string
+        required: false
+      prerelease:
+        description: Mark as pre-release
+        type: boolean
+        default: false
+      dry_run:
+        description: Build the DMG as a workflow artifact only (no tag, no release)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # macOS 26 SDK is required: the binary is stamped with the SDK version, which decides
+    # whether the app gets the current system look (see scripts/build-app.sh).
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0   # tags + commit count for versioning
+
+      - name: Compute version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          EXPLICIT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          last="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo v0.0.0)"
+          if [ -n "$EXPLICIT" ]; then
+            next="${EXPLICIT#v}"
+          else
+            IFS=. read -r major minor patch <<< "${last#v}"
+            case "$BUMP" in
+              major) next="$((major + 1)).0.0" ;;
+              minor) next="$major.$((minor + 1)).0" ;;
+              *)     next="$major.$minor.$((patch + 1))" ;;
+            esac
+          fi
+          if ! [[ "$next" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Invalid version '$next'"; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$next" >/dev/null; then
+            echo "::error::Tag v$next already exists"; exit 1
+          fi
+          echo "Releasing $next (previous: $last)"
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+          echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          echo "SDK $(xcrun --show-sdk-version)"
+
+      - name: Build app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build }}
+        run: scripts/build-app.sh
+
+      - name: Make DMG
+        id: dmg
+        run: echo "path=$(scripts/make-dmg.sh | tail -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Denoise-${{ steps.version.outputs.version }}
+          path: ${{ steps.dmg.outputs.path }}
+          if-no-files-found: error
+
+      - name: Tag and publish release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DMG: ${{ steps.dmg.outputs.path }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          git tag "$tag"
+          git push origin "$tag"
+          flags=()
+          [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
+          cat > notes-header.md <<NOTES
+          ### Install
+          1. Open the DMG and drag **Denoise** to Applications.
+          2. First launch: the app isn't notarized, so right-click it → **Open** (or run \`xattr -dr com.apple.quarantine /Applications/Denoise.app\`).
+          3. Click **Install driver** in the app, then pick **Denoise Mic** as your microphone.
+          NOTES
+          gh release create "$tag" "$DMG" \
+            --title "Denoise $VERSION" \
+            --notes-file notes-header.md \
+            --generate-notes \
+            ${flags[@]+"${flags[@]}"}

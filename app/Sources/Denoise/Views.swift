@@ -463,6 +463,11 @@ struct GeneralPane: View {
                 }
                 .toggleStyle(.switch)
             }
+
+            Section {
+                LabeledContent("Version", value: appVersion)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -1097,3 +1102,10 @@ struct ProfileMenuRow: View {
         .onHover { hover.hovering = $0 }
     }
 }
+
+let appVersion: String = {
+    let info = Bundle.main.infoDictionary ?? [:]
+    let version = info["CFBundleShortVersionString"] as? String ?? "?"
+    let build = info["CFBundleVersion"] as? String ?? "?"
+    return "\(version) (\(build))"
+}()
