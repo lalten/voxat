@@ -79,3 +79,4 @@ The user's bar is native macOS polish (System Settings style). Rex's Settings wi
 ## Repo
 
 Private: github.com/logaretm/denoise, branch `main`. Clone with `--recursive` (BlackHole submodule).
+Commits: **no `Co-Authored-By: Claude` trailer** or other AI attribution in commit messages.
