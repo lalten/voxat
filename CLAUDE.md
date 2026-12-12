@@ -54,9 +54,16 @@ Key facts:
   Any chain change = full `pipeline.stop()/start()` (rebuild engine; ~100 ms gap). Don't hot-swap nodes.
 - **Effects must accept mono**: units are validated with `setFormat(mono)` before use. Connecting an unsupported
   format throws an ObjC exception (crash). Engine format is mono at the mic's sample rate. Output is 48 kHz.
-- **Plugin pool**: profile switches reuse loaded `AVAudioUnit`s by component key and apply the saved `fullState`
-  (or the cached factory state). Only missing plugins load, in the background, before audio stops.
-  Loading Clear takes seconds, so never reload on switch.
+- **Profile switch = gapless crossfade** (`Pipeline.crossfade`). Two engine slots: the new chain is built in the
+  idle slot, rendered muted on live mic audio for (its latency + 200 ms) to warm up, then equal-power crossfaded
+  over 60 ms; `xfState` 0→1→2→3 runs on the mic thread, and the main thread finalizes on 3 (waits out `inRender`,
+  flips `current`, destroys the old slot). If the pipeline stops mid-fade, completion(false) → hard restart.
+- **Plugin pool**: the new chain needs its *own* instances (both chains run at once), taken from a pool of spares
+  by component key with the saved `fullState` applied. Only missing plugins load, in the background.
+  Spares idle >10 min are released. Loading Clear takes seconds, so never load on the audio path.
+- Testing switches: Clear gates silence to exact zeros, so use speech: `say "…" &`, record with
+  `tools/record-mic.swift`, switch mid-sentence via `denoise://profile?name=…`, and check the RMS envelope.
+  If the user has headphones on, `say` won't reach the mic.
 - `AUAudioUnit.latency` is 0 until the engine starts; `latencyCache` is refreshed in `updateLatency()`.
 - Restarts trigger on mic sample-rate change (AirPods switching profile), device loss, and default-input change.
 

@@ -52,11 +52,25 @@ final class Pipeline: @unchecked Sendable {
     private let ring = RingBuffer(capacityPowerOfTwo: 1 << 15)
 
     // Processing engine.
-    private var engine: AVAudioEngine?
-    private var attachedEffects: [AVAudioUnit] = []
-    private var renderBlock: AVAudioEngineManualRenderingBlock?
+    // Two engine slots so a new profile can warm up and crossfade in while the current one plays.
+    private var engines: [AVAudioEngine?] = [nil, nil]
+    private var slotEffects: [[AVAudioUnit]] = [[], []]
+    private var render0: AVAudioEngineManualRenderingBlock?
+    private var render1: AVAudioEngineManualRenderingBlock?
     private let processingEnabled = Atomic<Bool>(false)
     private let inRender = Atomic<Bool>(false)
+
+    // Crossfade state machine. `current` is the slot apps hear.
+    // 0 = single engine · 1 = next warming up (rendered, muted) · 2 = fading · 3 = done, only next audible.
+    private let current = Atomic<Int>(0)
+    private let xfState = Atomic<Int>(0)
+    private var warmupLeft = 0          // mic thread only, once armed
+    private var fadePos = 0
+    private var fadeLen = 1
+    private let nextBuf = UnsafeMutablePointer<Float>.allocate(capacity: maxFrames)
+    private var xfCompletion: ((Bool) -> Void)?
+    private var xfTimer: Timer?
+    var isCrossfading: Bool { xfCompletion != nil }
 
     // Test recording: raw mic + processed signal, written by the mic thread.
     private var recRaw: UnsafeMutablePointer<Float>?
@@ -76,6 +90,7 @@ final class Pipeline: @unchecked Sendable {
 
     init() {
         micBuf.initialize(repeating: 0, count: Self.maxFrames)
+        nextBuf.initialize(repeating: 0, count: Self.maxFrames)
         procBuf.initialize(repeating: 0, count: Self.maxFrames)
     }
 
@@ -85,6 +100,7 @@ final class Pipeline: @unchecked Sendable {
         recProc?.deallocate()
         micBuf.deallocate()
         procBuf.deallocate()
+        nextBuf.deallocate()
     }
 
     // MARK: - Lifecycle
@@ -102,7 +118,10 @@ final class Pipeline: @unchecked Sendable {
         if outputRate <= 0 { outputRate = Self.preferredOutputRate }
 
         do {
-            try buildEngine(effects: effects)
+            try buildEngine(effects: effects, slot: 0)
+            current.store(0, ordering: .sequentiallyConsistent)
+            xfState.store(0, ordering: .sequentiallyConsistent)
+            processingEnabled.store(true, ordering: .sequentiallyConsistent)
             let out = try makeOutputUnit(device: feedID)
             outputUnit = out
             let inp = try makeInputUnit(device: micID)
@@ -142,7 +161,7 @@ final class Pipeline: @unchecked Sendable {
 
     // MARK: - Engine
 
-    private func buildEngine(effects: [AVAudioUnit]) throws {
+    private func buildEngine(effects: [AVAudioUnit], slot: Int) throws {
         let fmt = AVAudioFormat(standardFormatWithSampleRate: inputRate, channels: 1)!
         let e = AVAudioEngine()
         try e.enableManualRenderingMode(.realtime, format: fmt, maximumFrameCount: AVAudioFrameCount(Self.maxFrames))
@@ -166,22 +185,72 @@ final class Pipeline: @unchecked Sendable {
         e.connect(prev, to: e.mainMixerNode, format: fmt)
         try e.start()
 
-        engine = e
-        attachedEffects = effects
-        renderBlock = e.manualRenderingBlock
-        processingEnabled.store(true, ordering: .sequentiallyConsistent)
+        engines[slot] = e
+        slotEffects[slot] = effects
+        if slot == 0 { render0 = e.manualRenderingBlock } else { render1 = e.manualRenderingBlock }
+    }
+
+    /// Stops and detaches one slot. The mic thread must not be able to render it.
+    private func destroySlot(_ slot: Int) {
+        if slot == 0 { render0 = nil } else { render1 = nil }
+        if let e = engines[slot] {
+            e.stop()
+            for fx in slotEffects[slot] where fx.engine === e { e.detach(fx) }
+        }
+        slotEffects[slot] = []
+        engines[slot] = nil
     }
 
     private func teardownEngine() {
         processingEnabled.store(false, ordering: .sequentiallyConsistent)
         while inRender.load(ordering: .sequentiallyConsistent) { usleep(100) }
-        renderBlock = nil
-        if let e = engine {
-            e.stop()
-            for fx in attachedEffects where fx.engine === e { e.detach(fx) }
+        destroySlot(0)
+        destroySlot(1)
+        xfState.store(0, ordering: .sequentiallyConsistent)
+        current.store(0, ordering: .sequentiallyConsistent)
+        if let done = xfCompletion {
+            xfCompletion = nil
+            xfTimer?.invalidate(); xfTimer = nil
+            DispatchQueue.main.async { done(false) }
         }
-        attachedEffects = []
-        engine = nil
+    }
+
+    /// Builds `effects` in the idle slot, lets it warm up on live audio, then crossfades to it.
+    /// `completion(true)` runs on the main thread once the old chain is gone; `false` if the
+    /// pipeline stopped first (the caller should then fall back to a restart).
+    func crossfade(to effects: [AVAudioUnit], fade: Double = 0.06, completion: @escaping (Bool) -> Void) throws {
+        precondition(Thread.isMainThread)
+        guard isRunning, processingEnabled.load(ordering: .sequentiallyConsistent), !isCrossfading else {
+            throw PipelineError.coreAudio(-1, "Crossfade")
+        }
+        let next = 1 - current.load(ordering: .sequentiallyConsistent)
+        try buildEngine(effects: effects, slot: next)
+        // Warm up long enough for the new chain's lookahead to fill, plus time for models to settle.
+        let latency = effects.filter { !$0.auAudioUnit.shouldBypassEffect }.reduce(0) { $0 + $1.auAudioUnit.latency }
+        warmupLeft = Int((latency + 0.2) * inputRate)
+        fadeLen = max(1, Int(fade * inputRate))
+        fadePos = 0
+        xfCompletion = completion
+        xfState.store(1, ordering: .sequentiallyConsistent)
+
+        xfTimer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] _ in
+            self?.finishCrossfadeIfDone()
+        }
+    }
+
+    private func finishCrossfadeIfDone() {
+        guard xfState.load(ordering: .sequentiallyConsistent) == 3 else { return }
+        // A callback that started before state 3 may still be rendering the old slot; wait it out.
+        // Every later callback reads state 3 and touches only the new slot.
+        while inRender.load(ordering: .sequentiallyConsistent) { usleep(50) }
+        let old = current.load(ordering: .sequentiallyConsistent)
+        current.store(1 - old, ordering: .sequentiallyConsistent)
+        xfState.store(0, ordering: .sequentiallyConsistent)
+        destroySlot(old)
+        xfTimer?.invalidate(); xfTimer = nil
+        let done = xfCompletion
+        xfCompletion = nil
+        done?(true)
     }
 
     // MARK: - AUHAL setup
@@ -258,6 +327,17 @@ final class Pipeline: @unchecked Sendable {
 
     // MARK: - Realtime: mic thread
 
+    @inline(__always)
+    private static func render(_ block: AVAudioEngineManualRenderingBlock?, _ frames: UInt32,
+                               into buf: UnsafeMutablePointer<Float>) -> UnsafePointer<Float>? {
+        guard let block else { return nil }
+        var abl = AudioBufferList(mNumberBuffers: 1,
+                                  mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: frames * 4, mData: buf))
+        var err: OSStatus = noErr
+        guard block(frames, &abl, &err) == .success, let p = abl.mBuffers.mData else { return nil }
+        return UnsafePointer(p.assumingMemoryBound(to: Float.self))
+    }
+
     private func handleInput(_ flags: UnsafeMutablePointer<AudioUnitRenderActionFlags>,
                              _ ts: UnsafePointer<AudioTimeStamp>, _ frames: UInt32) -> OSStatus {
         let n = Int(frames)
@@ -269,15 +349,41 @@ final class Pipeline: @unchecked Sendable {
         inputPeak.value = max(inputPeak.value, Self.peak(micBuf, n))
 
         var out = UnsafePointer(micBuf)
-        if !bypassAll.load(ordering: .relaxed) && processingEnabled.load(ordering: .sequentiallyConsistent) {
+        // While a crossfade is in flight it must keep advancing, so bypass doesn't skip rendering then.
+        let bypass = bypassAll.load(ordering: .relaxed)
+        if processingEnabled.load(ordering: .sequentiallyConsistent) {
             inRender.store(true, ordering: .sequentiallyConsistent)
-            if processingEnabled.load(ordering: .sequentiallyConsistent), let render = renderBlock {
+            if processingEnabled.load(ordering: .sequentiallyConsistent) {
                 micFrames = n
-                var outABL = AudioBufferList(mNumberBuffers: 1,
-                                             mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(n * 4), mData: procBuf))
-                var err: OSStatus = noErr
-                if render(frames, &outABL, &err) == .success, let p = outABL.mBuffers.mData {
-                    out = UnsafePointer(p.assumingMemoryBound(to: Float.self))
+                let state = xfState.load(ordering: .sequentiallyConsistent)
+                let cur = current.load(ordering: .sequentiallyConsistent)
+                let curRender = cur == 0 ? render0 : render1
+                let nextRender = cur == 0 ? render1 : render0
+                switch state {
+                case 0:
+                    if !bypass, let p = Self.render(curRender, frames, into: procBuf) { out = p }
+                case 1, 2:
+                    let a = Self.render(curRender, frames, into: procBuf)
+                    let b = Self.render(nextRender, frames, into: nextBuf)
+                    if state == 1 {
+                        warmupLeft -= n
+                        if warmupLeft <= 0 { xfState.store(2, ordering: .sequentiallyConsistent) }
+                        if !bypass, let a { out = a }
+                    } else if let a, let b {
+                        // Equal-power crossfade from the old chain to the new one.
+                        let mixed = procBuf
+                        for i in 0..<n {
+                            let t = Float(min(1, Double(fadePos + i) / Double(fadeLen))) * .pi / 2
+                            mixed[i] = a[i] * cos(t) + b[i] * sin(t)
+                        }
+                        fadePos += n
+                        if fadePos >= fadeLen { xfState.store(3, ordering: .sequentiallyConsistent) }
+                        if !bypass { out = UnsafePointer(mixed) }
+                    } else {
+                        xfState.store(3, ordering: .sequentiallyConsistent)
+                    }
+                default:
+                    if !bypass, let p = Self.render(nextRender, frames, into: nextBuf) { out = p }
                 }
             }
             inRender.store(false, ordering: .sequentiallyConsistent)

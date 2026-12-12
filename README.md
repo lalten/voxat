@@ -11,8 +11,8 @@ real mic ─► Denoise.app (profile's effect chain) ─► hidden "Denoise Mic 
 ## Features
 
 - **Profiles**: each profile saves its effect chain, plugin settings, and on/off state.
-  There's always a Default profile. Switch from the menu bar in one click (~120 ms gap,
-  since loaded plugins are reused, not reloaded).
+  There's always a Default profile. Switch from the menu bar in one click: the new chain
+  warms up on live audio alongside the current one, then crossfades in with no gap.
 - **Signal-flow editor**: Microphone → effect cards → Denoise Mic. Drag to reorder, ＋ to
   insert anywhere, open each plugin's own UI.
 - **Live waveform**: raw mic (grey) vs. what apps hear (mint), with a "compare with raw

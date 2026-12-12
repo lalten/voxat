@@ -54,7 +54,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var switchingTo: UUID?
 
     /// Loaded plugin instances not used by the active chain, kept warm for instant profile switches.
-    private var unitPool: [String: [AVAudioUnit]] = [:]
+    private var unitPool: [String: [PooledUnit]] = [:]
+    private struct PooledUnit { let unit: AVAudioUnit; let since: Date }
+    /// Spare instances idle longer than this are released to free memory.
+    private static let poolIdleLimit: TimeInterval = 10 * 60
+    private var poolTimer: Timer?
     /// Each plugin's settings right after loading, used to reset a reused instance to defaults.
     private var factoryStates: [String: Data] = [:]
     /// Last known latency per plugin type, so inactive profiles can show it too.
@@ -347,13 +351,26 @@ final class AppModel: ObservableObject {
     }
 
     private func takeFromPool(_ key: String) -> AVAudioUnit? {
-        guard var list = unitPool[key], let unit = list.popLast() else { return nil }
+        guard var list = unitPool[key], let pooled = list.popLast() else { return nil }
         unitPool[key] = list
-        return unit
+        return pooled.unit
     }
 
     private func returnToPool(_ unit: AVAudioUnit) {
-        unitPool[ComponentKey.make(unit.audioComponentDescription), default: []].append(unit)
+        unitPool[ComponentKey.make(unit.audioComponentDescription), default: []].append(PooledUnit(unit: unit, since: Date()))
+        if poolTimer == nil {
+            poolTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+                MainActor.assumeIsolated { AppModel.shared.evictIdleUnits() }
+            }
+        }
+    }
+
+    private func evictIdleUnits() {
+        let cutoff = Date().addingTimeInterval(-Self.poolIdleLimit)
+        for key in unitPool.keys {
+            unitPool[key]?.removeAll { $0.since < cutoff }
+        }
+        unitPool = unitPool.filter { !$0.value.isEmpty }
     }
 
     /// Applies a config's saved settings (or the plugin defaults) to an instance.
@@ -370,10 +387,10 @@ final class AppModel: ObservableObject {
         return EffectSlot(id: cfg.id, unit: unit, name: cfg.name, manufacturer: cfg.maker, bypassed: cfg.bypassed)
     }
 
-    /// Makes sure the pool plus the current chain hold enough instances for `profile`, loading only what's missing.
+    /// Makes sure the pool holds a spare instance for every effect in `profile`, loading only what's missing.
+    /// Spares are separate from the live chain so a new profile can run alongside it during a crossfade.
     private func preload(_ profile: Profile) async {
         var have: [String: Int] = unitPool.mapValues(\.count)
-        for slot in effects { have[slot.componentKey, default: 0] += 1 }
         for cfg in profile.effects {
             if have[cfg.componentKey, default: 0] > 0 {
                 have[cfg.componentKey]! -= 1
@@ -406,10 +423,10 @@ final class AppModel: ObservableObject {
         syncActiveProfile()
         closePluginWindows()
         Task {
+            // Not running: nothing to keep audible, so the live instances can be reused directly.
+            if !running { effects.forEach { returnToPool($0.unit) }; effects = [] }
             await preload(target)              // slow part happens while audio keeps flowing
-            let wasRunning = running
-            if wasRunning { stop() }
-            effects.forEach { returnToPool($0.unit) }
+
             var slots: [EffectSlot] = []
             for cfg in target.effects {
                 guard let unit = takeFromPool(cfg.componentKey) else {
@@ -418,14 +435,33 @@ final class AppModel: ObservableObject {
                 }
                 slots.append(makeSlot(cfg, unit))
             }
-            effects = slots
-            activeProfileID = id
-            UserDefaults.standard.set(id.uuidString, forKey: "activeProfileID")
-            if wasRunning { start() }
-            updateLatency()
-            switchingTo = nil
-            save()
+
+            if running {
+                do {
+                    try pipeline.crossfade(to: slots.map(\.unit)) { [weak self] completed in
+                        self?.finishSwitch(to: id, slots: slots, restart: !completed)
+                    }
+                    return
+                } catch {
+                    // Fall back to a hard switch (brief gap).
+                }
+                finishSwitch(to: id, slots: slots, restart: true)
+            } else {
+                finishSwitch(to: id, slots: slots, restart: false)
+            }
         }
+    }
+
+    private func finishSwitch(to id: UUID, slots: [EffectSlot], restart needsRestart: Bool) {
+        let old = effects
+        effects = slots
+        activeProfileID = id
+        UserDefaults.standard.set(id.uuidString, forKey: "activeProfileID")
+        if needsRestart && running { restart() }
+        old.forEach { returnToPool($0.unit) }   // only after the old engine let go of them
+        updateLatency()
+        switchingTo = nil
+        save()
     }
 
     @discardableResult
