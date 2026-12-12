@@ -1,0 +1,1099 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Shared building blocks
+
+enum Pane: String, CaseIterable, Identifiable {
+    case general, test, driver
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .test: return "Test"
+        case .driver: return "Driver"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .test: return "waveform"
+        case .driver: return "puzzlepiece.extension.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .general: return .gray
+        case .test: return .orange
+        case .driver: return .blue
+        }
+    }
+}
+
+enum SidebarItem: Hashable {
+    case pane(Pane)
+    case profile(UUID)
+
+    var storageKey: String {
+        switch self {
+        case .pane(let p): return p.rawValue
+        case .profile(let id): return "profile:" + id.uuidString
+        }
+    }
+
+    init?(storageKey: String) {
+        if storageKey.hasPrefix("profile:"), let id = UUID(uuidString: String(storageKey.dropFirst(8))) {
+            self = .profile(id)
+        } else if let p = Pane(rawValue: storageKey) {
+            self = .pane(p)
+        } else {
+            return nil
+        }
+    }
+}
+
+final class UIState: ObservableObject {
+    static let shared = UIState()
+    @Published var selection: SidebarItem? = SidebarItem(storageKey: UserDefaults.standard.string(forKey: "pane") ?? "") ?? .pane(.general) {
+        didSet { UserDefaults.standard.set(selection?.storageKey, forKey: "pane") }
+    }
+
+    @MainActor func title(model: AppModel) -> String {
+        switch selection ?? .pane(.general) {
+        case .pane(let p): return p.title
+        case .profile(let id): return model.profile(id)?.name ?? "General"
+        }
+    }
+}
+
+/// A colored rounded-square icon, like System Settings.
+struct SettingsIcon: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 22
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.52, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous).fill(color.gradient))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+    }
+}
+
+struct AppIconView: View {
+    var size: CGFloat
+    var body: some View {
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
+    }
+}
+
+/// Title + secondary subtitle, the standard settings row label.
+struct RowLabel: View {
+    let title: String
+    var subtitle: String?
+
+    init(_ title: String, _ subtitle: String? = nil) {
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if let subtitle {
+                Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+extension AppModel {
+    var statusTitle: String {
+        if driverState == .notInstalled || driverState == .notBundled { return "Needs setup" }
+        if starting { return "Starting…" }
+        return running ? "Running" : "Stopped"
+    }
+
+    var runningBinding: Binding<Bool> {
+        Binding(get: { self.running }, set: { on in if on != self.running { self.toggle() } })
+    }
+}
+
+// MARK: - Meters
+
+@MainActor
+final class MeterModel: ObservableObject {
+    static let shared = MeterModel()
+
+    @Published var inLevel: Float = 0
+    @Published var outLevel: Float = 0
+    @Published var bufferMs: Float = 0
+    @Published var driftPPM: Float = 0
+    @Published var underruns = 0
+    /// Rolling level history (0...1, newest last) for the live waveform.
+    @Published private(set) var inHistory = [Float](repeating: 0, count: MeterModel.historyLength)
+    @Published private(set) var outHistory = [Float](repeating: 0, count: MeterModel.historyLength)
+    static let historyLength = 150
+    private var timer: Timer?
+
+    private init() {
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 24, repeats: true) { _ in
+            MainActor.assumeIsolated { MeterModel.shared.tick() }
+        }
+    }
+
+    private func tick() {
+        let p = AppModel.shared.pipeline
+        let i = p.inputPeak.value; p.inputPeak.value = 0
+        let o = p.outputPeak.value; p.outputPeak.value = 0
+        func norm(_ v: Float) -> Float { max(0, min(1, (20 * log10(max(v, 1e-5)) + 66) / 60)) }
+        inHistory.removeFirst(); inHistory.append(norm(i))
+        outHistory.removeFirst(); outHistory.append(norm(o))
+        let newIn = max(i, inLevel * 0.82), newOut = max(o, outLevel * 0.82)
+        if abs(newIn - inLevel) > 1e-4 { inLevel = newIn }
+        if abs(newOut - outLevel) > 1e-4 { outLevel = newOut }
+        bufferMs = p.bufferedMs.value
+        driftPPM = p.correctionPPM.value
+        let u = p.underruns.load(ordering: .relaxed)
+        if u != underruns { underruns = u }
+    }
+}
+
+struct LevelMeter: View {
+    let level: Float
+    var segments = 24
+
+    var body: some View {
+        let db = 20 * log10(max(level, 1e-5))
+        let lit = Int((max(0, min(1, (db + 60) / 60)) * Float(segments)).rounded())
+        HStack(spacing: 2) {
+            ForEach(0..<segments, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(i < lit ? color(for: i) : Color.primary.opacity(0.08))
+            }
+        }
+        .frame(height: 8)
+        .animation(.linear(duration: 0.05), value: lit)
+    }
+
+    private func color(for i: Int) -> Color {
+        let f = Double(i) / Double(segments)
+        return f > 0.9 ? .red : f > 0.75 ? .yellow : .green
+    }
+}
+
+struct MetersStack: View {
+    @ObservedObject var meters = MeterModel.shared
+
+    var body: some View {
+        VStack(spacing: 6) {
+            meterRow("In", meters.inLevel)
+            meterRow("Out", meters.outLevel)
+        }
+    }
+
+    private func meterRow(_ label: String, _ level: Float) -> some View {
+        HStack(spacing: 8) {
+            Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
+            LevelMeter(level: level)
+        }
+    }
+}
+
+let mint = Color(red: 0.36, green: 0.95, blue: 0.80)
+
+/// Scrolling mirrored level bars: raw mic (grey) behind the processed output (mint).
+struct LiveWaveform: View {
+    @ObservedObject var meters = MeterModel.shared
+    var active: Bool
+
+    var body: some View {
+        Canvas { ctx, size in
+            let n = meters.inHistory.count
+            let step = size.width / CGFloat(n)
+            let barW = max(1.5, step * 0.55)
+            let mid = size.height / 2
+            for i in 0..<n {
+                let x = CGFloat(i) * step + (step - barW) / 2
+                let hin = max(1.5, CGFloat(meters.inHistory[i]) * size.height * 0.92)
+                let hout = max(1.5, CGFloat(meters.outHistory[i]) * size.height * 0.92)
+                ctx.fill(Path(roundedRect: CGRect(x: x, y: mid - hin / 2, width: barW, height: hin), cornerRadius: barW / 2),
+                         with: .color(.primary.opacity(0.13)))
+                ctx.fill(Path(roundedRect: CGRect(x: x, y: mid - hout / 2, width: barW, height: hout), cornerRadius: barW / 2),
+                         with: .color(mint.opacity(active ? 0.95 : 0.3)))
+            }
+        }
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18),
+                                     .init(color: .black, location: 1)], startPoint: .leading, endPoint: .trailing))
+        .accessibilityLabel("Live microphone level")
+    }
+}
+
+struct WaveformLegend: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            legendItem(.primary.opacity(0.3), "Microphone")
+            legendItem(mint, "Denoise Mic")
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    private func legendItem(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(text)
+        }
+    }
+}
+
+// MARK: - Main window
+
+struct SidebarView: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var ui = UIState.shared
+
+    var body: some View {
+        List(selection: $ui.selection) {
+            SidebarStatus()
+                .padding(.vertical, 6)
+                .selectionDisabled()
+            Section {
+                row(.general)
+                row(.test)
+            }
+            Section("Profiles") {
+                ForEach(model.profiles) { profile in
+                    ProfileSidebarRow(profile: profile)
+                        .tag(SidebarItem.profile(profile.id))
+                        .contextMenu { ProfileActions(profileID: profile.id) }
+                }
+                Button {
+                    ui.selection = .profile(model.createProfile())
+                } label: {
+                    Label("New Profile", systemImage: "plus")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .selectionDisabled()
+            }
+            Section {
+                row(.driver)
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    private func row(_ pane: Pane) -> some View {
+        Label {
+            Text(pane.title)
+        } icon: {
+            SettingsIcon(symbol: pane.symbol, color: pane.color)
+        }
+        .tag(SidebarItem.pane(pane))
+    }
+}
+
+struct ProfileSidebarRow: View {
+    @EnvironmentObject var model: AppModel
+    let profile: Profile
+
+    var body: some View {
+        Label {
+            HStack(spacing: 6) {
+                Text(profile.name).lineLimit(1)
+                Spacer(minLength: 4)
+                if model.switchingTo == profile.id {
+                    ProgressView().controlSize(.mini)
+                } else if model.isActive(profile.id) {
+                    Circle().fill(Color.green).frame(width: 7, height: 7)
+                        .help("Active profile")
+                }
+            }
+        } icon: {
+            SettingsIcon(symbol: profile.isDefault ? "star.fill" : "slider.horizontal.3", color: profile.color.color)
+        }
+    }
+}
+
+/// Shared menu items for a profile (context menu and ⋯ menu).
+struct ProfileActions: View {
+    @EnvironmentObject var model: AppModel
+    let profileID: UUID
+
+    var body: some View {
+        let profile = model.profile(profileID)
+        Button("Use Profile") { model.activateProfile(profileID) }
+            .disabled(model.isActive(profileID))
+        Divider()
+        Menu("Color") {
+            ForEach(ProfileColor.allCases) { c in
+                Button {
+                    model.setColor(profileID, c)
+                } label: {
+                    if profile?.color == c { Label(c.title, systemImage: "checkmark") } else { Text(c.title) }
+                }
+            }
+        }
+        Button("Duplicate") {
+            if let id = model.duplicateProfile(profileID) { UIState.shared.selection = .profile(id) }
+        }
+        Divider()
+        Button("Delete", role: .destructive) {
+            if UIState.shared.selection == .profile(profileID) { UIState.shared.selection = .pane(.general) }
+            model.deleteProfile(profileID)
+        }
+        .disabled(profile?.isDefault ?? true)
+    }
+}
+
+struct DetailView: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var ui = UIState.shared
+
+    var body: some View {
+        Group {
+            switch ui.selection ?? .pane(.general) {
+            case .pane(.general): GeneralPane()
+            case .pane(.test): TestPane()
+            case .pane(.driver): DriverPane()
+            case .profile(let id):
+                if model.profile(id) != nil { ProfilePane(profileID: id) } else { GeneralPane() }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct SidebarStatus: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            AppIconView(size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Denoise").font(.body.weight(.medium))
+                Text(model.statusTitle).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: - General
+
+struct GeneralPane: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    AppIconView(size: 44)
+                        .overlay(alignment: .bottomTrailing) { statusBadge.offset(x: 3, y: 3) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.starting ? "Starting Denoise…" : model.running ? "Denoise is running" : "Denoise is off")
+                            .font(.headline)
+                        Text(model.starting ? "Loading your effects."
+                             : model.running ? "Your processed voice is available as “Denoise Mic”."
+                             : "Turn it on to send your voice to “Denoise Mic”.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if model.starting { ProgressView().controlSize(.small) }
+                    Toggle("", isOn: model.runningBinding)
+                        .toggleStyle(.switch).labelsHidden()
+                        .disabled(model.starting || model.driverState == .notInstalled || model.driverState == .notBundled)
+                }
+                .padding(.vertical, 2)
+
+                VStack(spacing: 10) {
+                    LiveWaveform(active: model.running && !model.bypassAll)
+                        .frame(height: 84)
+                    HStack {
+                        WaveformLegend()
+                        Spacer()
+                        if model.running {
+                            Text("\(formatRate(model.pipeline.inputRate)) · \(Int(model.latencyMs.rounded())) ms")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+
+            DriverSetupSection()
+            StatusMessageSection()
+
+            Section("Microphone") {
+                Picker(selection: $model.micUID) {
+                    Text("System Default").tag(AppModel.systemDefaultUID)
+                    Divider()
+                    ForEach(model.inputDevices) { dev in Text(dev.name).tag(dev.uid) }
+                } label: {
+                    RowLabel("Source", model.running ? "Listening to \(model.activeMicName)." : "The microphone Denoise listens to.")
+                }
+            }
+
+            Section("Processing") {
+                Picker(selection: Binding(get: { model.activeProfileID }, set: { model.activateProfile($0) })) {
+                    ForEach(model.profiles) { p in Text(p.name).tag(p.id) }
+                } label: {
+                    RowLabel("Profile", "Which effect chain shapes your voice.")
+                }
+                .disabled(model.switchingTo != nil)
+                Toggle(isOn: $model.bypassAll) {
+                    RowLabel("Bypass effects", "Send your raw microphone, to compare.")
+                }
+                .toggleStyle(.switch)
+            }
+
+            Section("Startup") {
+                Toggle(isOn: $model.launchAtLogin) {
+                    RowLabel("Open at login", "Keeps “Denoise Mic” working after a restart.")
+                }
+                .toggleStyle(.switch)
+            }
+        }
+    }
+
+    @ViewBuilder private var statusBadge: some View {
+        if model.running {
+            Image(systemName: "checkmark.circle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .green)
+                .font(.system(size: 16))
+                .background(Circle().fill(.background).padding(1))
+        }
+    }
+}
+
+func formatRate(_ rate: Double) -> String {
+    rate.truncatingRemainder(dividingBy: 1000) == 0 ? "\(Int(rate / 1000)) kHz" : String(format: "%.1f kHz", rate / 1000)
+}
+
+struct DriverSetupSection: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        switch model.driverState {
+        case .installed:
+            EmptyView()
+        case .notInstalled, .outdated, .notBundled:
+            let outdated = model.driverState == .outdated
+            Section {
+                HStack(spacing: 12) {
+                    SettingsIcon(symbol: "puzzlepiece.extension.fill", color: .blue, size: 32)
+                    RowLabel(outdated ? "Driver update available" : "Install the Denoise Mic driver",
+                             model.driverState == .notBundled ? "Rebuild with scripts/build-app.sh to bundle the driver."
+                                                              : "Adds “Denoise Mic” to your Mac. Needs your password once.")
+                    Spacer()
+                    if model.driverBusy { ProgressView().controlSize(.small) }
+                    Button(outdated ? "Update" : "Install") { model.installDriver() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.driverBusy || model.driverState == .notBundled)
+                }
+            }
+        }
+    }
+}
+
+struct StatusMessageSection: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        if let msg = model.statusMessage {
+            Section {
+                Label {
+                    Text(msg).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Profiles
+
+struct ProfilePane: View {
+    @EnvironmentObject var model: AppModel
+    let profileID: UUID
+
+    var body: some View {
+        if let profile = model.profile(profileID) {
+            let active = model.isActive(profileID)
+            Form {
+                Section {
+                    HStack(spacing: 14) {
+                        SettingsIcon(symbol: profile.isDefault ? "star.fill" : "slider.horizontal.3",
+                                     color: profile.color.color, size: 44)
+                        VStack(alignment: .leading, spacing: 3) {
+                            TextField("Profile name", text: Binding(get: { profile.name },
+                                                                    set: { model.renameProfile(profileID, $0) }))
+                                .textFieldStyle(.plain)
+                                .labelsHidden()
+                                .font(.title3.weight(.semibold))
+                            Text(subtitle(profile, active: active)).font(.callout).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if model.switchingTo == profileID {
+                            ProgressView().controlSize(.small)
+                        } else if active {
+                            Label("Active", systemImage: "checkmark.circle.fill")
+                                .labelStyle(.titleAndIcon)
+                                .foregroundStyle(.green)
+                                .font(.callout.weight(.medium))
+                        } else {
+                            Button("Use Profile") { model.activateProfile(profileID) }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(model.switchingTo != nil)
+                        }
+                        Menu {
+                            ProfileActions(profileID: profileID)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                    }
+                    .padding(.vertical, 4)
+
+                    VStack(spacing: 10) {
+                        LiveWaveform(active: model.running && !model.bypassAll && active)
+                            .frame(height: 84)
+                            .overlay {
+                                if !active {
+                                    VStack(spacing: 8) {
+                                        Text("Showing “\(model.activeProfile?.name ?? "")”, the active profile.")
+                                            .font(.callout).foregroundStyle(.secondary)
+                                        Button("Use \(profile.name) to Hear It") { model.activateProfile(profileID) }
+                                            .disabled(model.switchingTo != nil)
+                                    }
+                                    .padding(.horizontal, 14).padding(.vertical, 10)
+                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.regularMaterial))
+                                }
+                            }
+                        HStack {
+                            WaveformLegend()
+                            Spacer()
+                            Text("Compare with raw mic").font(.callout).foregroundStyle(.secondary)
+                            Toggle("Compare with raw mic", isOn: $model.bypassAll)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.small)
+                                .disabled(!model.running)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                Section {
+                    SignalFlow(profile: profile)
+                } header: {
+                    Text("Signal Flow")
+                } footer: {
+                    HStack {
+                        Text(active ? "Drag effects to reorder. Audio flows left to right."
+                                    : "Use this profile to open plugin windows. You can still rearrange it.")
+                        Spacer()
+                        if let total = totalLatency(profile), total > 0.5 {
+                            Text("≈ \(Int(total.rounded())) ms").monospacedDigit()
+                        }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+
+            }
+        }
+    }
+
+    private func subtitle(_ p: Profile, active: Bool) -> String {
+        let count = p.effects.count == 1 ? "1 effect" : "\(p.effects.count) effects"
+        if p.isDefault { return "Default profile · \(count)" }
+        return active ? "Active · \(count)" : count
+    }
+
+    private func totalLatency(_ p: Profile) -> Double? {
+        let parts = p.effects.filter { !$0.bypassed }.compactMap { model.latencyMs(of: $0) }
+        guard !p.effects.isEmpty else { return nil }
+        return parts.reduce(0, +)
+    }
+}
+
+/// Mic → effects → Denoise Mic, as a horizontal strip of cards.
+struct SignalFlow: View {
+    @EnvironmentObject var model: AppModel
+    let profile: Profile
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                FlowEndpoint(title: "Microphone", symbol: "mic.fill", color: .gray)
+                FlowConnector(profileID: profile.id, insertAt: 0, emphasize: profile.effects.isEmpty)
+                ForEach(Array(profile.effects.enumerated()), id: \.element.id) { index, cfg in
+                    EffectCard(profileID: profile.id, cfg: cfg, index: index, count: profile.effects.count)
+                    FlowConnector(profileID: profile.id, insertAt: index + 1, emphasize: false)
+                }
+                FlowEndpoint(title: "Denoise Mic", symbol: "waveform", color: mint)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 2)
+            .animation(.spring(response: 0.32, dampingFraction: 0.85), value: profile.effects.map(\.id))
+        }
+    }
+}
+
+struct FlowEndpoint: View {
+    let title: String
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(color == .gray ? Color.primary.opacity(0.8) : Color.black.opacity(0.75))
+                .frame(width: 46, height: 46)
+                .background(Circle().fill(color == .gray ? AnyShapeStyle(Color.primary.opacity(0.1)) : AnyShapeStyle(color.gradient)))
+                .overlay(Circle().strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        }
+        .frame(width: 84)
+    }
+}
+
+/// The line between two nodes, with a + to insert an effect there.
+struct FlowConnector: View {
+    @EnvironmentObject var model: AppModel
+    let profileID: UUID
+    let insertAt: Int
+    let emphasize: Bool
+    @StateObject private var hover = HoverState()
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(LinearGradient(colors: [.primary.opacity(0.12), .primary.opacity(0.28)], startPoint: .leading, endPoint: .trailing))
+                .frame(height: 2)
+            Image(systemName: "chevron.compact.right")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.primary.opacity(0.3))
+                .offset(x: emphasize ? 52 : 18)
+            AddEffectMenu(profileID: profileID, position: insertAt) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(hover.hovering || emphasize ? Color.white : Color.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(hover.hovering || emphasize ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.background)))
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+            }
+            .help("Insert an effect here")
+            .opacity(hover.hovering || emphasize ? 1 : 0.75)
+            .offset(x: emphasize ? -10 : 0)
+            if emphasize {
+                Text("Add an effect").font(.caption).foregroundStyle(.secondary).offset(x: -10, y: 22)
+            }
+        }
+        .frame(width: emphasize ? 140 : 56, height: 46)
+        .padding(.bottom, 22)   // align with endpoint circles, above their labels
+        .contentShape(Rectangle())
+        .onHover { hover.hovering = $0 }
+    }
+}
+
+struct AddEffectMenu<Label: View>: View {
+    @EnvironmentObject var model: AppModel
+    let profileID: UUID
+    let position: Int
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        let groups = Dictionary(grouping: model.availableEffects, by: \.manufacturer)
+        let makers = groups.keys.sorted { ($0 == "Apple" ? 1 : 0, $0) < ($1 == "Apple" ? 1 : 0, $1) }
+        Menu {
+            ForEach(makers, id: \.self) { maker in
+                Section(maker) {
+                    ForEach(groups[maker]!) { info in
+                        Button(info.name) { model.addEffect(info, to: profileID, at: position) }
+                    }
+                }
+            }
+        } label: {
+            label()
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+}
+
+struct EffectCard: View {
+    @EnvironmentObject var model: AppModel
+    let profileID: UUID
+    let cfg: EffectConfig
+    let index: Int
+    let count: Int
+    @StateObject private var dropTarget = HoverState()
+
+    var body: some View {
+        let active = model.isActive(profileID)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                SettingsIcon(symbol: "waveform", color: cfg.bypassed ? .gray : .teal, size: 28)
+                Spacer()
+                Toggle("", isOn: Binding(get: { !cfg.bypassed }, set: { model.setBypass(cfg.id, in: profileID, !$0) }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.mini)
+                    .help(cfg.bypassed ? "Enable" : "Bypass")
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(cfg.name).font(.body.weight(.semibold)).lineLimit(1)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
+            }
+            HStack(spacing: 6) {
+                Button("Edit") { model.editEffect(cfg.id) }
+                    .controlSize(.small)
+                    .disabled(!active || model.slot(for: cfg.id) == nil)
+                    .help(active ? "Open \(cfg.name)" : "Use this profile to edit plugin settings")
+                Spacer()
+                Menu {
+                    Button("Move Left") { model.moveEffect(cfg.id, by: -1, in: profileID) }.disabled(index == 0)
+                    Button("Move Right") { model.moveEffect(cfg.id, by: 1, in: profileID) }.disabled(index == count - 1)
+                    Divider()
+                    Button("Remove", role: .destructive) { model.removeEffect(cfg.id, from: profileID) }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 20, height: 20)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+        }
+        .padding(12)
+        .frame(width: 176)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(dropTarget.hovering ? Color.accentColor : Color.primary.opacity(0.09),
+                              lineWidth: dropTarget.hovering ? 2 : 0.5)
+        )
+        .opacity(cfg.bypassed ? 0.6 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .draggable(cfg.id.uuidString) {
+            Text(cfg.name)
+                .font(.callout.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.regularMaterial))
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard let s = items.first, let id = UUID(uuidString: s) else { return false }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+                model.moveEffect(id, onto: cfg.id, in: profileID)
+            }
+            return true
+        } isTargeted: { dropTarget.hovering = $0 }
+    }
+
+    private var detail: String {
+        if let ms = model.latencyMs(of: cfg), ms > 0.5 { return "\(cfg.maker) · \(Int(ms.rounded())) ms" }
+        return cfg.maker
+    }
+}
+
+// MARK: - Test
+
+struct TestPane: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    SettingsIcon(symbol: "record.circle", color: .red, size: 32)
+                    RowLabel("Record a sample",
+                             "Talk for \(Int(AppModel.testSeconds)) seconds, then hear exactly what apps receive. Use headphones.")
+                    Spacer()
+                    switch model.testState {
+                    case .recording:
+                        Button("Stop") { model.cancelTest() }
+                    default:
+                        Button(model.hasTestRecording ? "Record Again" : "Record") { model.startTest() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!model.running)
+                    }
+                }
+                if model.testState == .recording {
+                    ProgressView(value: model.testProgress) {
+                        Text("Recording… \(Int((1 - model.testProgress) * AppModel.testSeconds + 0.99))s left")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    .tint(.red)
+                }
+            }
+
+            if model.hasTestRecording && model.testState != .recording {
+                Section("Playback") {
+                    playRow("Processed", "What meeting apps hear.", processed: true)
+                    playRow("Original", "Your raw microphone.", processed: false)
+                }
+            }
+
+            if !model.running {
+                Section {
+                    Text("Turn Denoise on to record a sample.").foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func playRow(_ title: String, _ subtitle: String, processed: Bool) -> some View {
+        let active = model.testState == .playing(processed: processed)
+        return LabeledContent {
+            Button {
+                active ? model.stopPlayback() : model.play(processed: processed)
+            } label: {
+                Label(active ? "Stop" : "Play", systemImage: active ? "stop.fill" : "play.fill")
+                    .frame(minWidth: 56)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: active ? "speaker.wave.2.fill" : "speaker.fill")
+                    .foregroundStyle(active ? Color.accentColor : .secondary)
+                    .frame(width: 18)
+                RowLabel(title, subtitle)
+            }
+        }
+    }
+}
+
+// MARK: - Driver
+
+struct DriverPane: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var meters = MeterModel.shared
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    SettingsIcon(symbol: "puzzlepiece.extension.fill", color: .blue, size: 40)
+                        .overlay(alignment: .bottomTrailing) {
+                            if model.driverState == .installed {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .symbolRenderingMode(.palette).foregroundStyle(.white, .green)
+                                    .font(.system(size: 15))
+                                    .background(Circle().fill(.background).padding(1))
+                                    .offset(x: 4, y: 4)
+                            }
+                        }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(driverTitle).font(.headline)
+                        Text("Provides the “Denoise Mic” input to every app.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if model.driverBusy { ProgressView().controlSize(.small) }
+                    Button(model.driverState == .installed ? "Reinstall" : model.driverState == .outdated ? "Update" : "Install") {
+                        model.installDriver()
+                    }
+                    .disabled(model.driverBusy || DriverInstaller.bundledURL == nil)
+                }
+                .padding(.vertical, 2)
+            }
+
+            Section("Diagnostics") {
+                LabeledContent("Added latency", value: model.running ? "\(Int(model.latencyMs.rounded())) ms" : "—")
+                LabeledContent("Buffer", value: model.running ? String(format: "%.1f ms", meters.bufferMs) : "—")
+                LabeledContent("Clock drift correction", value: model.running ? String(format: "%+.0f ppm", meters.driftPPM) : "—")
+                LabeledContent("Dropouts", value: model.running ? "\(meters.underruns)" : "—")
+                LabeledContent("Sample rate", value: model.running
+                               ? "\(formatRate(model.pipeline.inputRate)) → \(formatRate(model.pipeline.outputRate))" : "—")
+            }
+            .monospacedDigit()
+
+            if model.driverState == .installed || model.driverState == .outdated {
+                Section {
+                    LabeledContent {
+                        Button("Uninstall…", role: .destructive) { model.uninstallDriver() }
+                            .disabled(model.driverBusy)
+                    } label: {
+                        RowLabel("Remove driver", "Removes “Denoise Mic” from your Mac.")
+                    }
+                }
+            }
+        }
+    }
+
+    private var driverTitle: String {
+        switch model.driverState {
+        case .installed: return "Driver installed"
+        case .outdated: return "Driver update available"
+        case .notInstalled: return "Driver not installed"
+        case .notBundled: return "Driver not bundled"
+        }
+    }
+}
+
+// MARK: - Menu bar panel
+
+struct MenuPanel: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                AppIconView(size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Denoise").font(.headline)
+                    Text(model.running ? "Feeding “Denoise Mic”" : model.statusTitle)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Toggle("", isOn: model.runningBinding)
+                    .toggleStyle(.switch).labelsHidden()
+                    .disabled(model.driverState == .notInstalled || model.driverState == .notBundled)
+            }
+            .padding(14)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 12) {
+                if model.driverState == .notInstalled || model.driverState == .outdated {
+                    HStack {
+                        Text(model.driverState == .outdated ? "Driver update available" : "Driver not installed")
+                            .font(.callout)
+                        Spacer()
+                        Button(model.driverState == .outdated ? "Update" : "Install") { model.installDriver() }
+                            .buttonStyle(.borderedProminent).controlSize(.small)
+                            .disabled(model.driverBusy)
+                    }
+                }
+                Picker("Source", selection: $model.micUID) {
+                    Text("System Default").tag(AppModel.systemDefaultUID)
+                    Divider()
+                    ForEach(model.inputDevices) { dev in Text(dev.name).tag(dev.uid) }
+                }
+                VStack(spacing: 8) {
+                    LiveWaveform(active: model.running && !model.bypassAll)
+                        .frame(height: 52)
+                    HStack {
+                        WaveformLegend()
+                        Spacer()
+                        if model.running {
+                            Text("\(Int(model.latencyMs.rounded())) ms")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.05)))
+                Toggle(isOn: $model.bypassAll) {
+                    Text("Bypass effects")
+                }
+                .toggleStyle(.switch).controlSize(.small)
+            }
+            .padding(14)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Profile")
+                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 9).padding(.top, 4).padding(.bottom, 3)
+                ForEach(model.profiles) { p in
+                    ProfileMenuRow(profile: p)
+                }
+            }
+            .padding(5)
+
+            Divider()
+
+            VStack(spacing: 0) {
+                MenuRow(title: "Open Denoise…") { AppDelegate.shared?.showWindow() }
+                MenuRow(title: "Quit Denoise", shortcut: "⌘Q") { NSApp.terminate(nil) }
+            }
+            .padding(5)
+        }
+        .frame(width: 300)
+    }
+}
+
+final class HoverState: ObservableObject {
+    @Published var hovering = false
+}
+
+/// A menu-style row with a hover highlight.
+struct MenuRow: View {
+    let title: String
+    var shortcut: String?
+    let action: () -> Void
+    @StateObject private var hover = HoverState()
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                Spacer()
+                if let shortcut { Text(shortcut).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(hover.hovering ? Color.primary.opacity(0.1) : .clear))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover.hovering = $0 }
+    }
+}
+
+/// One-click profile switcher row for the menu bar panel.
+struct ProfileMenuRow: View {
+    @EnvironmentObject var model: AppModel
+    let profile: Profile
+    @StateObject private var hover = HoverState()
+
+    var body: some View {
+        let active = model.isActive(profile.id)
+        Button {
+            model.activateProfile(profile.id)
+        } label: {
+            HStack(spacing: 9) {
+                SettingsIcon(symbol: profile.isDefault ? "star.fill" : "slider.horizontal.3", color: profile.color.color, size: 20)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(profile.name).lineLimit(1)
+                    Text(profile.effects.isEmpty ? "No effects" : profile.effects.map(\.name).joined(separator: " → "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                if model.switchingTo == profile.id {
+                    ProgressView().controlSize(.mini)
+                } else if active {
+                    Image(systemName: "checkmark").font(.callout.weight(.semibold)).foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(hover.hovering ? Color.primary.opacity(0.1) : .clear))
+        }
+        .buttonStyle(.plain)
+        .disabled(model.switchingTo != nil)
+        .onHover { hover.hovering = $0 }
+    }
+}

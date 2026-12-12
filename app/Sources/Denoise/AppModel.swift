@@ -1,0 +1,693 @@
+import AVFoundation
+import AppKit
+import CoreAudio
+import CoreAudioKit
+import ServiceManagement
+
+struct EffectInfo: Identifiable, Hashable {
+    let component: AVAudioUnitComponent
+    var id: String { "\(component.manufacturerName)/\(component.name)/\(component.audioComponentDescription.componentSubType)" }
+    var name: String { component.name }
+    var manufacturer: String { component.manufacturerName }
+}
+
+/// A loaded plugin instance in the active profile's chain. `id` matches its EffectConfig.
+final class EffectSlot: Identifiable, ObservableObject {
+    let id: UUID
+    let unit: AVAudioUnit
+    let name: String
+    let manufacturer: String
+
+    @Published var bypassed: Bool {
+        didSet { unit.auAudioUnit.shouldBypassEffect = bypassed }
+    }
+
+    init(id: UUID, unit: AVAudioUnit, name: String, manufacturer: String, bypassed: Bool = false) {
+        self.id = id
+        self.unit = unit
+        self.name = name
+        self.manufacturer = manufacturer
+        self.bypassed = bypassed
+        unit.auAudioUnit.shouldBypassEffect = bypassed
+    }
+
+    var latencyMs: Double { unit.auAudioUnit.latency * 1000 }
+    var componentKey: String { ComponentKey.make(unit.audioComponentDescription) }
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    static let shared = AppModel()
+
+    @Published private(set) var running = false
+    @Published private(set) var starting = true
+    @Published private(set) var statusMessage: String?
+    @Published private(set) var inputDevices: [AudioDevice] = []
+    @Published private(set) var activeMicName = ""
+    @Published private(set) var effects: [EffectSlot] = []
+    @Published private(set) var availableEffects: [EffectInfo] = []
+    @Published private(set) var latencyMs = 0.0
+    @Published private(set) var driverState = DriverInstaller.state
+    @Published private(set) var driverBusy = false
+    @Published private(set) var profiles: [Profile] = []
+    @Published private(set) var activeProfileID = UUID()
+    @Published private(set) var switchingTo: UUID?
+
+    /// Loaded plugin instances not used by the active chain, kept warm for instant profile switches.
+    private var unitPool: [String: [AVAudioUnit]] = [:]
+    /// Each plugin's settings right after loading, used to reset a reused instance to defaults.
+    private var factoryStates: [String: Data] = [:]
+    /// Last known latency per plugin type, so inactive profiles can show it too.
+    private(set) var latencyCache: [String: Double] = [:]
+
+    enum TestState: Equatable { case idle, recording, ready, playing(processed: Bool) }
+    @Published private(set) var testState = TestState.idle
+    @Published private(set) var testProgress = 0.0
+    static let testSeconds = 10.0
+    private var testBuffers: (raw: AVAudioPCMBuffer, processed: AVAudioPCMBuffer)?
+    private var playerEngine: AVAudioEngine?
+    private var player: AVAudioPlayerNode?
+    private var playToken = 0
+    private var testTimer: Timer?
+    @Published var micUID: String {
+        didSet {
+            UserDefaults.standard.set(micUID, forKey: "micUID")
+            if running { restart() }
+        }
+    }
+    @Published var bypassAll = false {
+        didSet {
+            pipeline.bypassAll.store(bypassAll, ordering: .relaxed)
+            updateLatency()
+        }
+    }
+    @Published var launchAtLogin = SMAppService.mainApp.status == .enabled {
+        didSet {
+            do {
+                if launchAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } catch {
+                statusMessage = "Launch at login: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    let pipeline = Pipeline()
+    private var listeners: [() -> Void] = []
+    private var micListeners: [() -> Void] = []
+    private var restartWork: DispatchWorkItem?
+    private var saveTimer: Timer?
+    private var pluginWindows: [UUID: NSWindow] = [:]
+
+    static let systemDefaultUID = ""
+
+    private init() {
+        micUID = UserDefaults.standard.string(forKey: "micUID") ?? Self.systemDefaultUID
+        refreshDevices()
+        availableEffects = Self.scanEffects()
+
+        let sys = AudioObjectID(kAudioObjectSystemObject)
+        listeners.append(AudioDevices.listen(sys, kAudioHardwarePropertyDevices) { [weak self] in
+            self?.devicesChanged()
+        })
+        listeners.append(AudioDevices.listen(sys, kAudioHardwarePropertyDefaultInputDevice) { [weak self] in
+            guard let self, self.micUID == Self.systemDefaultUID, self.running else { return }
+            self.scheduleRestart()
+        })
+
+        saveTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
+            Task { @MainActor in AppModel.shared.saveChain() }
+        }
+
+        Task {
+            await restoreProfiles()
+            if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+                _ = await AVCaptureDevice.requestAccess(for: .audio)
+            }
+            start()
+        }
+    }
+
+    // MARK: - Devices
+
+    private func refreshDevices() {
+        inputDevices = AudioDevices.inputDevices()
+    }
+
+    private func devicesChanged() {
+        refreshDevices()
+        if running, resolveMic() != pipelineMicID { scheduleRestart() }
+        if !running, statusMessage != nil { scheduleRestart() }   // e.g. driver just appeared
+    }
+
+    private var pipelineMicID: AudioObjectID?
+
+    /// The selected mic, falling back to the system default (never our own virtual mic).
+    private func resolveMic() -> AudioObjectID? {
+        if micUID != Self.systemDefaultUID, let dev = inputDevices.first(where: { $0.uid == micUID }) {
+            return dev.id
+        }
+        if let def = AudioDevices.defaultInputDevice(), inputDevices.contains(where: { $0.id == def }) {
+            return def
+        }
+        return inputDevices.first(where: { $0.name.localizedCaseInsensitiveContains("macbook") })?.id ?? inputDevices.first?.id
+    }
+
+    // MARK: - Running
+
+    func start() {
+        defer { starting = false }
+        guard let mic = resolveMic() else {
+            statusMessage = "No input device found."
+            running = false
+            return
+        }
+        do {
+            try pipeline.start(micID: mic, effects: effects.map(\.unit))
+            pipelineMicID = mic
+            activeMicName = inputDevices.first(where: { $0.id == mic })?.name ?? "Unknown"
+            running = true
+            statusMessage = nil
+            watchMic(mic)
+        } catch PipelineError.driverMissing {
+            running = false
+            driverState = DriverInstaller.state
+            statusMessage = nil
+        } catch {
+            running = false
+            statusMessage = error.localizedDescription
+        }
+        updateLatency()
+    }
+
+    // MARK: - Test recording
+
+    func startTest() {
+        guard running else { return }
+        stopPlayback()
+        pipeline.startTestRecording(seconds: Self.testSeconds)
+        testState = .recording
+        testProgress = 0
+        testTimer?.invalidate()
+        testTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated { AppModel.shared.pollTest() }
+        }
+    }
+
+    private func pollTest() {
+        testProgress = pipeline.testProgress
+        guard !pipeline.isTestRecording else { return }
+        testTimer?.invalidate()
+        testTimer = nil
+        testBuffers = pipeline.takeTestRecording()
+        if testBuffers != nil {
+            play(processed: true)
+        } else {
+            testState = .idle
+        }
+    }
+
+    func cancelTest() {
+        pipeline.cancelTestRecording()
+        testTimer?.invalidate()
+        testTimer = nil
+        testBuffers = pipeline.takeTestRecording()
+        testState = testBuffers == nil ? .idle : .ready
+    }
+
+    var hasTestRecording: Bool { testBuffers != nil }
+
+    func play(processed: Bool) {
+        guard let bufs = testBuffers else { return }
+        stopPlayback()
+        let buffer = processed ? bufs.processed : bufs.raw
+        let engine = AVAudioEngine()
+        let node = AVAudioPlayerNode()
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
+        do {
+            try engine.start()
+        } catch {
+            statusMessage = "Playback failed: \(error.localizedDescription)"
+            return
+        }
+        playToken += 1
+        let token = playToken
+        node.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
+            Task { @MainActor in
+                let model = AppModel.shared
+                if model.playToken == token { model.stopPlayback() }
+            }
+        }
+        node.play()
+        playerEngine = engine
+        player = node
+        testState = .playing(processed: processed)
+    }
+
+    func stopPlayback() {
+        playToken += 1
+        player?.stop()
+        playerEngine?.stop()
+        player = nil
+        playerEngine = nil
+        if case .playing = testState { testState = .ready }
+    }
+
+    // MARK: - Driver
+
+    func installDriver() { runDriverTask(DriverInstaller.install, expectDevice: true) }
+    func uninstallDriver() { runDriverTask(DriverInstaller.uninstall, expectDevice: false) }
+
+    private func runDriverTask(_ task: @escaping () async throws -> Void, expectDevice: Bool) {
+        guard !driverBusy else { return }
+        driverBusy = true
+        statusMessage = nil
+        stop()
+        Task {
+            defer { driverBusy = false }
+            do {
+                try await task()
+                // CoreAudio restarts after install; wait for the device to (dis)appear.
+                for _ in 0..<50 {
+                    if (AudioDevices.device(uid: AudioDevices.feedUID) != nil) == expectDevice { break }
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            } catch {
+                statusMessage = error.localizedDescription
+            }
+            driverState = DriverInstaller.state
+            refreshDevices()
+            if expectDevice { start() }
+        }
+    }
+
+    func stop() {
+        if testState == .recording { cancelTest() }
+        pipeline.stop()
+        micListeners.forEach { $0() }
+        micListeners = []
+        pipelineMicID = nil
+        running = false
+    }
+
+    func toggle() { running ? stop() : start() }
+
+    func restart() {
+        let wasRunning = running || statusMessage != nil
+        stop()
+        if wasRunning { start() }
+    }
+
+    private func scheduleRestart() {
+        restartWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.restart() }
+        restartWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    /// Restart if the mic changes sample rate (e.g. AirPods switching profiles) or disappears.
+    private func watchMic(_ id: AudioObjectID) {
+        micListeners.forEach { $0() }
+        micListeners = [
+            AudioDevices.listen(id, kAudioDevicePropertyNominalSampleRate) { [weak self] in self?.scheduleRestart() },
+            AudioDevices.listen(id, kAudioDevicePropertyDeviceIsAlive) { [weak self] in self?.scheduleRestart() },
+        ]
+    }
+
+    func updateLatency() {
+        for slot in effects where slot.unit.auAudioUnit.latency > 0 {
+            latencyCache[slot.componentKey] = slot.unit.auAudioUnit.latency
+        }
+        guard running else { latencyMs = 0; return }
+        let fx = bypassAll ? [] : effects.map(\.unit)
+        latencyMs = pipeline.estimatedLatency(effects: fx) * 1000
+    }
+
+    // MARK: - Plugins
+
+    static func scanEffects() -> [EffectInfo] {
+        let desc = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: 0,
+                                             componentManufacturer: 0, componentFlags: 0, componentFlagsMask: 0)
+        return AVAudioUnitComponentManager.shared().components(matching: desc)
+            .map(EffectInfo.init)
+            .sorted { ($0.manufacturer == "Apple" ? 1 : 0, $0.manufacturer, $0.name) < ($1.manufacturer == "Apple" ? 1 : 0, $1.manufacturer, $1.name) }
+    }
+
+    /// Loads a brand-new plugin instance and records its defaults.
+    private func loadUnit(_ desc: AudioComponentDescription) async throws -> AVAudioUnit {
+        let unit = try await AVAudioUnit.instantiate(with: desc, options: [])
+        // Reject units that can't process mono, since connecting them would crash the engine.
+        let mono = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+        try unit.auAudioUnit.inputBusses[0].setFormat(mono)
+        try unit.auAudioUnit.outputBusses[0].setFormat(mono)
+        let key = ComponentKey.make(desc)
+        if factoryStates[key] == nil { factoryStates[key] = PlistState.encode(unit.auAudioUnit.fullState) }
+        return unit
+    }
+
+    private func takeFromPool(_ key: String) -> AVAudioUnit? {
+        guard var list = unitPool[key], let unit = list.popLast() else { return nil }
+        unitPool[key] = list
+        return unit
+    }
+
+    private func returnToPool(_ unit: AVAudioUnit) {
+        unitPool[ComponentKey.make(unit.audioComponentDescription), default: []].append(unit)
+    }
+
+    /// Applies a config's saved settings (or the plugin defaults) to an instance.
+    private func apply(_ cfg: EffectConfig, to unit: AVAudioUnit) {
+        if let state = PlistState.decode(cfg.state ?? factoryStates[cfg.componentKey]) {
+            unit.auAudioUnit.fullState = state
+        }
+        unit.auAudioUnit.shouldBypassEffect = cfg.bypassed
+    }
+
+    private func makeSlot(_ cfg: EffectConfig, _ unit: AVAudioUnit) -> EffectSlot {
+        apply(cfg, to: unit)
+        latencyCache[cfg.componentKey] = unit.auAudioUnit.latency
+        return EffectSlot(id: cfg.id, unit: unit, name: cfg.name, manufacturer: cfg.maker, bypassed: cfg.bypassed)
+    }
+
+    /// Makes sure the pool plus the current chain hold enough instances for `profile`, loading only what's missing.
+    private func preload(_ profile: Profile) async {
+        var have: [String: Int] = unitPool.mapValues(\.count)
+        for slot in effects { have[slot.componentKey, default: 0] += 1 }
+        for cfg in profile.effects {
+            if have[cfg.componentKey, default: 0] > 0 {
+                have[cfg.componentKey]! -= 1
+            } else if let unit = try? await loadUnit(cfg.desc) {
+                returnToPool(unit)
+            }
+        }
+    }
+
+    // MARK: - Profiles
+
+    var activeProfile: Profile? { profiles.first { $0.id == activeProfileID } }
+    func profile(_ id: UUID) -> Profile? { profiles.first { $0.id == id } }
+    private func index(of id: UUID) -> Int? { profiles.firstIndex { $0.id == id } }
+    func isActive(_ id: UUID) -> Bool { id == activeProfileID }
+
+    /// Copies the live chain's plugin settings back into the active profile.
+    private func syncActiveProfile() {
+        guard let i = index(of: activeProfileID) else { return }
+        for k in profiles[i].effects.indices {
+            guard let slot = effects.first(where: { $0.id == profiles[i].effects[k].id }) else { continue }
+            profiles[i].effects[k].bypassed = slot.bypassed
+            if let state = PlistState.encode(slot.unit.auAudioUnit.fullState) { profiles[i].effects[k].state = state }
+        }
+    }
+
+    func activateProfile(_ id: UUID) {
+        guard id != activeProfileID, switchingTo == nil, let target = profile(id) else { return }
+        switchingTo = id
+        syncActiveProfile()
+        closePluginWindows()
+        Task {
+            await preload(target)              // slow part happens while audio keeps flowing
+            let wasRunning = running
+            if wasRunning { stop() }
+            effects.forEach { returnToPool($0.unit) }
+            var slots: [EffectSlot] = []
+            for cfg in target.effects {
+                guard let unit = takeFromPool(cfg.componentKey) else {
+                    statusMessage = "\(cfg.name) couldn't be loaded."
+                    continue
+                }
+                slots.append(makeSlot(cfg, unit))
+            }
+            effects = slots
+            activeProfileID = id
+            UserDefaults.standard.set(id.uuidString, forKey: "activeProfileID")
+            if wasRunning { start() }
+            updateLatency()
+            switchingTo = nil
+            save()
+        }
+    }
+
+    @discardableResult
+    func createProfile() -> UUID {
+        let used = Set(profiles.map(\.color))
+        let color = ProfileColor.allCases.first { !used.contains($0) } ?? .teal
+        var name = "New Profile"
+        var n = 2
+        while profiles.contains(where: { $0.name == name }) { name = "New Profile \(n)"; n += 1 }
+        let p = Profile(name: name, color: color)
+        profiles.append(p)
+        save(sync: false)
+        return p.id
+    }
+
+    @discardableResult
+    func duplicateProfile(_ id: UUID) -> UUID? {
+        if isActive(id) { syncActiveProfile() }
+        guard let i = index(of: id) else { return nil }
+        let copy = profiles[i].duplicated()
+        profiles.insert(copy, at: i + 1)
+        save(sync: false)
+        return copy.id
+    }
+
+    func deleteProfile(_ id: UUID) {
+        guard let p = profile(id), !p.isDefault else { return }
+        if isActive(id), let def = profiles.first(where: \.isDefault) {
+            activateProfile(def.id)
+            Task {
+                while switchingTo != nil { try? await Task.sleep(for: .milliseconds(50)) }
+                profiles.removeAll { $0.id == id }
+                save(sync: false)
+            }
+        } else {
+            profiles.removeAll { $0.id == id }
+            save(sync: false)
+        }
+    }
+
+    func renameProfile(_ id: UUID, _ name: String) {
+        guard let i = index(of: id) else { return }
+        profiles[i].name = name
+        save(sync: false)
+    }
+
+    func setColor(_ id: UUID, _ color: ProfileColor) {
+        guard let i = index(of: id) else { return }
+        profiles[i].color = color
+        save(sync: false)
+    }
+
+    // MARK: - Chain editing (any profile)
+
+    func addEffect(_ info: EffectInfo, to profileID: UUID, at position: Int? = nil) {
+        Task {
+            let desc = info.component.audioComponentDescription
+            let key = ComponentKey.make(desc)
+            let unit: AVAudioUnit
+            do {
+                if let pooled = takeFromPool(key) { unit = pooled } else { unit = try await loadUnit(desc) }
+            } catch {
+                statusMessage = "\(info.name) can't be used (it needs mono support)."
+                return
+            }
+            guard let i = index(of: profileID) else { returnToPool(unit); return }
+            let cfg = EffectConfig(desc: desc, name: info.name, maker: info.manufacturer)
+            let at = min(position ?? profiles[i].effects.count, profiles[i].effects.count)
+            profiles[i].effects.insert(cfg, at: at)
+            latencyCache[key] = unit.auAudioUnit.latency
+            if isActive(profileID) {
+                effects.insert(makeSlot(cfg, unit), at: min(at, effects.count))
+                chainChanged()
+            } else {
+                returnToPool(unit)              // stays warm for when this profile is used
+                save()
+            }
+        }
+    }
+
+    func removeEffect(_ effectID: UUID, from profileID: UUID) {
+        guard let i = index(of: profileID) else { return }
+        profiles[i].effects.removeAll { $0.id == effectID }
+        if isActive(profileID), let slot = effects.first(where: { $0.id == effectID }) {
+            pluginWindows[effectID]?.close()
+            pluginWindows[effectID] = nil
+            effects.removeAll { $0.id == effectID }
+            chainChanged()
+            returnToPool(slot.unit)
+        } else {
+            save()
+        }
+    }
+
+    /// Moves an effect to where `targetID` is (drag and drop).
+    func moveEffect(_ effectID: UUID, onto targetID: UUID, in profileID: UUID) {
+        guard effectID != targetID, let i = index(of: profileID),
+              let from = profiles[i].effects.firstIndex(where: { $0.id == effectID }),
+              let to = profiles[i].effects.firstIndex(where: { $0.id == targetID }) else { return }
+        moveEffect(in: profileID, from: from, to: to)
+    }
+
+    func moveEffect(_ effectID: UUID, by offset: Int, in profileID: UUID) {
+        guard let i = index(of: profileID),
+              let from = profiles[i].effects.firstIndex(where: { $0.id == effectID }) else { return }
+        let to = from + offset
+        guard profiles[i].effects.indices.contains(to) else { return }
+        moveEffect(in: profileID, from: from, to: to)
+    }
+
+    private func moveEffect(in profileID: UUID, from: Int, to: Int) {
+        guard let i = index(of: profileID) else { return }
+        let item = profiles[i].effects.remove(at: from)
+        profiles[i].effects.insert(item, at: to)
+        if isActive(profileID) {
+            let order = profiles[i].effects.map(\.id)
+            effects.sort { (order.firstIndex(of: $0.id) ?? 0) < (order.firstIndex(of: $1.id) ?? 0) }
+            chainChanged()
+        } else {
+            save()
+        }
+    }
+
+    func setBypass(_ effectID: UUID, in profileID: UUID, _ bypassed: Bool) {
+        guard let i = index(of: profileID), let k = profiles[i].effects.firstIndex(where: { $0.id == effectID }) else { return }
+        profiles[i].effects[k].bypassed = bypassed
+        if isActive(profileID), let slot = effects.first(where: { $0.id == effectID }) {
+            slot.bypassed = bypassed
+            updateLatency()
+        }
+        save()
+    }
+
+    func slot(for effectID: UUID) -> EffectSlot? { effects.first { $0.id == effectID } }
+
+    func latencyMs(of cfg: EffectConfig) -> Double? {
+        if let slot = slot(for: cfg.id) { return slot.latencyMs }
+        return latencyCache[cfg.componentKey].map { $0 * 1000 }
+    }
+
+    func editEffect(_ effectID: UUID) {
+        if let slot = slot(for: effectID) { openEditor(slot) }
+    }
+
+    private func chainChanged() {
+        if running { restart() }
+        updateLatency()
+        save()
+    }
+
+    private func closePluginWindows() {
+        pluginWindows.values.forEach { $0.close() }
+        pluginWindows.removeAll()
+    }
+
+    func openEditor(_ slot: EffectSlot) {
+        if let w = pluginWindows[slot.id] {
+            w.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        slot.unit.auAudioUnit.requestViewController { [weak self] vc in
+            Task { @MainActor in
+                guard let self else { return }
+                guard let vc else {
+                    self.statusMessage = "\(slot.name) has no editor window."
+                    return
+                }
+                var size = vc.preferredContentSize
+                if size.width < 10 || size.height < 10 { size = vc.view.frame.size }
+                if size.width < 10 || size.height < 10 { size = NSSize(width: 600, height: 400) }
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                                      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                      backing: .buffered, defer: false)
+                window.title = "\(slot.name) — Denoise"
+                window.contentViewController = vc
+                window.setContentSize(size)
+                window.isReleasedWhenClosed = false
+                window.center()
+                self.pluginWindows[slot.id] = window
+                NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+                    Task { @MainActor in
+                        AppModel.shared.pluginWindows[slot.id] = nil
+                        AppModel.shared.saveChain()
+                        AppModel.shared.updateLatency()
+                    }
+                }
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
+    }
+
+    // MARK: - Persistence
+
+    private static var supportDir: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Denoise", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private static var profilesURL: URL { supportDir.appendingPathComponent("profiles.plist") }
+    private static var legacyChainURL: URL { supportDir.appendingPathComponent("chain.plist") }
+
+    /// Kept for existing call sites (quit, timer, plugin window close).
+    func saveChain() { save() }
+
+    func save(sync: Bool = true) {
+        guard !profiles.isEmpty else { return }
+        if sync { syncActiveProfile() }
+        do {
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            let data = try encoder.encode(ProfilesFile(profiles: profiles, activeProfileID: activeProfileID))
+            try data.write(to: Self.profilesURL, options: .atomic)
+        } catch {
+            NSLog("Denoise: failed to save profiles: \(error)")
+        }
+    }
+
+    private func restoreProfiles() async {
+        if let data = try? Data(contentsOf: Self.profilesURL),
+           let file = try? PropertyListDecoder().decode(ProfilesFile.self, from: data), !file.profiles.isEmpty {
+            profiles = file.profiles
+            activeProfileID = file.activeProfileID
+        } else {
+            profiles = [Profile(name: "Default", color: .teal, isDefault: true, effects: legacyOrStarterChain())]
+            activeProfileID = profiles[0].id
+        }
+        if !profiles.contains(where: \.isDefault) { profiles[0].isDefault = true }
+        if profile(activeProfileID) == nil { activeProfileID = profiles.first(where: \.isDefault)!.id }
+
+        var slots: [EffectSlot] = []
+        for cfg in activeProfile?.effects ?? [] {
+            if let unit = try? await loadUnit(cfg.desc) {
+                slots.append(makeSlot(cfg, unit))
+            } else {
+                statusMessage = "\(cfg.name) couldn't be loaded."
+            }
+        }
+        effects = slots
+        save(sync: false)
+    }
+
+    /// Migrates the pre-profiles chain.plist, or starts with Clear if it's installed.
+    private func legacyOrStarterChain() -> [EffectConfig] {
+        if let data = try? Data(contentsOf: Self.legacyChainURL),
+           let items = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]] {
+            return items.compactMap { item in
+                guard let type = item["type"] as? UInt32, let sub = item["subtype"] as? UInt32,
+                      let man = item["manufacturer"] as? UInt32 else { return nil }
+                let desc = AudioComponentDescription(componentType: type, componentSubType: sub, componentManufacturer: man,
+                                                     componentFlags: 0, componentFlagsMask: 0)
+                return EffectConfig(desc: desc, name: item["name"] as? String ?? "Effect", maker: item["maker"] as? String ?? "",
+                                    bypassed: item["bypassed"] as? Bool ?? false,
+                                    state: PlistState.encode(item["state"] as? [String: Any]))
+            }
+        }
+        if let clear = availableEffects.first(where: { $0.manufacturer.contains("Supertone") && $0.name.contains("Clear") }) {
+            return [EffectConfig(desc: clear.component.audioComponentDescription, name: clear.name, maker: clear.manufacturer)]
+        }
+        return []
+    }
+}
