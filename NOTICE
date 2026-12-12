@@ -1,0 +1,9 @@
+Denoise
+Copyright (c) 2026 Abdelrahman Awad
+
+The "Denoise Mic" audio driver is built from BlackHole (vendor/BlackHole,
+https://github.com/ExistentialAudio/BlackHole), which is licensed under the
+GNU General Public License v3.0. The driver binary (DenoiseMic.driver, also
+bundled inside Denoise.app) is therefore distributed under GPL-3.0; see
+vendor/BlackHole/LICENSE. The MIT license above covers the rest of this
+repository.

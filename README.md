@@ -74,5 +74,5 @@ Builds are ad-hoc signed, not notarized: on first launch, right-click the app â†
 
 ## License
 
-MIT for the app and scripts; see [LICENSE](LICENSE). The bundled audio driver is built from
+MIT for the app and scripts; see [LICENSE](LICENSE) and [NOTICE](NOTICE). The bundled audio driver is built from
 [BlackHole](https://github.com/ExistentialAudio/BlackHole) and is GPL-3.0.
