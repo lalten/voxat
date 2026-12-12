@@ -74,5 +74,5 @@ Builds are ad-hoc signed, not notarized: on first launch, right-click the app â†
 
 ## License
 
-The driver is built from [BlackHole](https://github.com/ExistentialAudio/BlackHole)
-(GPL-3.0), so the driver build is GPL-3.0 too.
+MIT for the app and scripts; see [LICENSE](LICENSE). The bundled audio driver is built from
+[BlackHole](https://github.com/ExistentialAudio/BlackHole) and is GPL-3.0.
