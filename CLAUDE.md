@@ -1,0 +1,81 @@
+# Denoise: agent notes
+
+A macOS virtual mic: real mic → Audio Unit effect chain (Supertone Clear etc.) → "Denoise Mic"
+input device. Menu bar app + settings window. Personal Krisp replacement; see README for features.
+
+## Build & run
+
+```sh
+scripts/build-app.sh                          # driver + app + icon → build/Denoise.app (~1 min clean)
+pkill -x Denoise; open build/Denoise.app      # relaunch after every build
+```
+
+- **Command Line Tools only, no Xcode.** No `xcodebuild`, no Xcode projects. Everything is SwiftPM + `swiftc` + scripts.
+- **SwiftUI macros are unavailable** (`@State`, `@Observable`, `#Preview` fail: no macro plugin in CLT).
+  Use `ObservableObject` + `@Published` + `@StateObject`/`@ObservedObject`. For tiny view state use `HoverState` (Views.swift).
+- `build-app.sh` runs `vtool` to stamp the real SDK version. Without it macOS runs the app in
+  compatibility mode with the old visual style (no floating sidebar). Don't remove it.
+- Swift 5 language mode on purpose (`Package.swift`); strict concurrency would fight the realtime code.
+- SourceKit shows "Cannot find type 'AppModel' in scope" in single files. That's indexer noise; trust `swift build`.
+- The driver only needs reinstalling when `scripts/build-driver.sh` or `vendor/BlackHole` changes.
+  The app shows "Update driver" when its bundled copy differs from the installed one. Installing needs the
+  user's admin password, so ask them to click it (or run `sudo scripts/install-driver.sh`).
+
+## Verify without clicking
+
+- `swift tools/screenshot.swift /tmp/x.png`, then Read the PNG: screenshots the window even when it's in the background.
+  To screenshot a specific pane: `defaults write local.denoise.app pane general|test|driver|profile:<UUID>`, then relaunch.
+  The menu bar popover can't be captured (needs a real click).
+- `swift tools/record-mic.swift 6`: records what apps hear from Denoise Mic and reports exact-zero gaps.
+  Clear outputs true silence between words with smooth fades. Only abrupt cuts are pipeline dropouts.
+- Drive the app via URL: `open 'denoise://profile?name=Default'`, `denoise://toggle`, `denoise://bypass`.
+- State on disk: `~/Library/Application Support/Denoise/profiles.plist` (binary; read with `plistlib`),
+  prefs in `defaults read local.denoise.app`.
+- Logs: `log show --last 2m --predicate 'process == "Denoise"'`.
+
+## Architecture
+
+| File | Role |
+|---|---|
+| `Pipeline.swift` | Realtime core. Mic AUHAL input callback → `AVAudioEngine` in **realtime manual rendering** (source node → effects → mixer) → SPSC `RingBuffer` → output AUHAL to hidden feed device, with a 4-point Hermite resampler + PI controller for clock drift. Also the test recorder. |
+| `AppModel.swift` | `@MainActor` singleton: run state, device handling, profiles, plugin pool, persistence, driver install, test playback. |
+| `Profiles.swift` | Codable `Profile`/`EffectConfig` (plugin state = binary-plist `fullState` blob). |
+| `Views.swift` | All SwiftUI: sidebar, panes, `SignalFlow` strip, `LiveWaveform`, `MenuPanel`. |
+| `DenoiseApp.swift` | AppDelegate: `NSStatusItem` + popover, `NSSplitViewController` window, URL scheme. |
+| `DriverInstaller.swift` | Copies bundled driver via `osascript … with administrator privileges`. |
+| `AudioDevices.swift`, `RingBuffer.swift` | CoreAudio helpers; lock-free ring + `AtomicFloat`. |
+
+Key facts:
+- **Driver** = BlackHole (GPL, submodule) compiled with defines in `build-driver.sh`: 1 channel; visible input-only
+  "Denoise Mic" (`DenoiseMic_UID`) + hidden output-only "Denoise Mic Feed" (`DenoiseMic_2_UID`) sharing one ring buffer.
+  The app writes to the hidden feed (found via UID translate). If the app isn't writing, Denoise Mic outputs silence.
+- **Realtime rules** (mic/output callbacks in Pipeline): no allocation, locks, ObjC messaging or Swift arrays.
+  Shared state goes through `Atomic`/`AtomicFloat`. Engine teardown uses the `processingEnabled`/`inRender` handshake.
+  Any chain change = full `pipeline.stop()/start()` (rebuild engine; ~100 ms gap). Don't hot-swap nodes.
+- **Effects must accept mono**: units are validated with `setFormat(mono)` before use. Connecting an unsupported
+  format throws an ObjC exception (crash). Engine format is mono at the mic's sample rate. Output is 48 kHz.
+- **Plugin pool**: profile switches reuse loaded `AVAudioUnit`s by component key and apply the saved `fullState`
+  (or the cached factory state). Only missing plugins load, in the background, before audio stops.
+  Loading Clear takes seconds, so never reload on switch.
+- `AUAudioUnit.latency` is 0 until the engine starts; `latencyCache` is refreshed in `updateLatency()`.
+- Restarts trigger on mic sample-rate change (AirPods switching profile), device loss, and default-input change.
+
+## Supertone Clear
+
+AU `aufx`/`cler`/`Sptn`. Mono OK. ~7% of a core. **Reports 110.6 ms latency, fixed** (EcoMode doesn't change it).
+**Defaults are passthrough** (Voice/Ambience/Reverb gains all 0.5 = unity); the user lowers Ambience/Reverb in its UI.
+Parameter addresses: Ambience Gain 155422557, Ambience Mute 155620855, Voice Gain 1978913336,
+Voice Reverb Gain 1284817523, EcoMode 235275476. Agreed fallback if latency/quality isn't enough: DeepFilterNet.
+
+## UI conventions
+
+The user's bar is native macOS polish (System Settings style). Rex's Settings window was the reference.
+- `Form` + `.formStyle(.grouped)`, rows as `RowLabel(title, subtitle)` with the control on the right.
+- Colored `SettingsIcon` tiles. App accent for live/processed audio is `mint`. Follow system appearance; don't force dark.
+- Verify every UI change with a screenshot before reporting it done.
+- New menu bar status items land behind the notch on a crowded bar; the app seeds
+  `NSStatusItem Preferred Position DenoiseStatus` so it starts near the clock.
+
+## Repo
+
+Private: github.com/logaretm/denoise, branch `main`. Clone with `--recursive` (BlackHole submodule).
