@@ -55,5 +55,13 @@ for sz in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
-codesign --force --sign - "$APP"
+# Sign: nested driver first, then the app, always with the hardened runtime so local builds
+# behave like notarized releases. SIGN_IDENTITY="Developer ID Application: …" for releases;
+# default "-" is ad-hoc.
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+SIGN_FLAGS=(--force --options runtime --sign "$SIGN_IDENTITY")
+[ "$SIGN_IDENTITY" != "-" ] && SIGN_FLAGS+=(--timestamp)
+codesign "${SIGN_FLAGS[@]}" "$APP/Contents/Resources/DenoiseMic.driver"
+codesign "${SIGN_FLAGS[@]}" --entitlements "$ROOT/app/Denoise.entitlements" "$APP"
+codesign --verify --strict --deep "$APP"
 echo "Built $APP"

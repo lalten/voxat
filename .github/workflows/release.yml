@@ -33,6 +33,13 @@ jobs:
     # macOS 26 SDK is required: the binary is stamped with the SDK version, which decides
     # whether the app gets the current system look (see scripts/build-app.sh).
     runs-on: macos-26
+    env:
+      # Optional. When set, builds are Developer ID signed and notarized; otherwise ad-hoc.
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}            # base64 of the exported .p12
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}            # base64 of the App Store Connect .p8
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,6 +80,25 @@ jobs:
           swift --version
           echo "SDK $(xcrun --show-sdk-version)"
 
+      - name: Import Developer ID certificate
+        if: env.MACOS_CERT_P12 != ''
+        run: |
+          set -euo pipefail
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASS="$(uuidgen)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          IDENTITY="$(security find-identity -v -p codesigning "$KC" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+          [ -n "$IDENTITY" ] || { echo "::error::No Developer ID Application identity in the certificate"; exit 1; }
+          echo "Signing as: $IDENTITY"
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
       - name: Build app
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -82,6 +108,21 @@ jobs:
       - name: Make DMG
         id: dmg
         run: echo "path=$(scripts/make-dmg.sh | tail -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Sign and notarize DMG
+        if: env.MACOS_CERT_P12 != '' && env.NOTARY_API_KEY != ''
+        env:
+          DMG: ${{ steps.dmg.outputs.path }}
+        run: |
+          set -euo pipefail
+          codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+          echo "$NOTARY_API_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/notary.p8" \
+            --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait --timeout 30m
+          rm "$RUNNER_TEMP/notary.p8"
+          xcrun stapler staple "$DMG"
+          spctl --assess --type open --context context:primary-signature -v "$DMG"
+          echo "NOTARIZED=true" >> "$GITHUB_ENV"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -104,10 +145,15 @@ jobs:
           git push origin "$tag"
           flags=()
           [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
+          if [ "${NOTARIZED:-}" = "true" ]; then
+            first_launch="2. Open Denoise (signed and notarized by Apple)."
+          else
+            first_launch="2. First launch: this build isn't notarized, so right-click the app → **Open** (or run \`xattr -dr com.apple.quarantine /Applications/Denoise.app\`)."
+          fi
           cat > notes-header.md <<NOTES
           ### Install
           1. Open the DMG and drag **Denoise** to Applications.
-          2. First launch: the app isn't notarized, so right-click it → **Open** (or run \`xattr -dr com.apple.quarantine /Applications/Denoise.app\`).
+          $first_launch
           3. Click **Install driver** in the app, then pick **Denoise Mic** as your microphone.
           NOTES
           gh release create "$tag" "$DMG" \
@@ -115,3 +161,7 @@ jobs:
             --notes-file notes-header.md \
             --generate-notes \
             ${flags[@]+"${flags[@]}"}
+
+      - name: Remove signing keychain
+        if: always() && env.MACOS_CERT_P12 != ''
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true

@@ -88,7 +88,10 @@ The user's bar is native macOS polish (System Settings style). Rex's Settings wi
 `.github/workflows/release.yml`, manual (`workflow_dispatch`): bump/explicit version → `scripts/build-app.sh`
 (`VERSION`, `BUILD_NUMBER` env; defaults: latest `v*` tag, commit count) → `scripts/make-dmg.sh` → tag + GitHub
 Release. `dry_run` = artifact only; use it to test workflow changes. Must run on a macOS 26+ runner (SDK stamp).
-Ad-hoc signed, not notarized (no Developer ID yet).
+Signing is optional: with secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `NOTARY_API_KEY`, `NOTARY_KEY_ID`,
+`NOTARY_ISSUER_ID` the workflow Developer ID-signs and notarizes; without them it's ad-hoc. Builds always use the
+hardened runtime + `app/Denoise.entitlements` (audio-input, disable-library-validation for third-party AUs).
+Verified: Clear loads and processes under the hardened runtime with just those two entitlements.
 
 ## Repo
 
