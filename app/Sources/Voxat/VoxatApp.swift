@@ -310,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppModel.shared.saveChain()
+            AppModel.shared.handBackDefaultInput()   // don't leave apps on a silent Voxat Mic
             AppModel.shared.stop()
         }
     }

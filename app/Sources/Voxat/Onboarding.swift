@@ -228,7 +228,7 @@ struct OnboardingView: View {
             return "\(ListFormatter.localizedString(byJoining: onboarding.users)) \(onboarding.users.count == 1 ? "is" : "are") using Voxat Mic."
         }
         if onboarding.voxatIsDefault {
-            return "Voxat Mic is your Mac’s default input. Apps that use the default pick it up."
+            return "Voxat Mic is your Mac’s default input. When Voxat is off, your real mic takes over."
         }
         return "Pick it as the microphone in Zoom, Meet, Discord… or make it the Mac’s default input."
     }

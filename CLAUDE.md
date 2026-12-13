@@ -85,6 +85,10 @@ Key facts:
   our own feed writes don't count), main window visible (occlusion), menu panel shown, a plugin editor open, or a
   test recording. Closes 3 s after demand ends. Wake-up from idle to first audio ≈ 0.11 s. So macOS only shows
   Voxat as recording while an app actually uses Voxat Mic. To test idle: hide the app (`NSRunningApplication.hide()`).
+- **Default input hand-off**: if Voxat Mic is the Mac's default input, turning Voxat off or quitting
+  (`applicationWillTerminate`, so not `pkill`) makes the real mic the default (`defaultInputHandedBackTo`); turning
+  on / relaunching takes it back if the user didn't pick another default meanwhile. Apps on the default never hear
+  silence. "Make It the Default" pins `micUID` to the real mic first.
 - Restarts trigger on mic sample-rate change (AirPods switching profile), device loss, and default-input change.
 
 ## DeepFilterNet

@@ -135,7 +135,36 @@ final class AppModel: ObservableObject {
         guard on != enabled else { return }
         enabled = on
         UserDefaults.standard.set(on, forKey: "enabled")
+        if on { reclaimDefaultInput() } else { handBackDefaultInput() }
         reconcile()
+    }
+
+    // MARK: - Default input hand-off
+    //
+    // If "Voxat Mic" is the Mac's default input, apps that follow the default would hear silence
+    // while Voxat is off or quit. So turning Voxat off (or quitting) switches the default back to
+    // the real mic, and turning it on again switches it back to Voxat Mic, unless the user picked
+    // a different default in the meantime.
+
+    private static let handedBackKey = "defaultInputHandedBackTo"
+
+    /// Voxat is going off: if Voxat Mic is the default, make the real mic the default again.
+    func handBackDefaultInput() {
+        guard voxatMicIsDefault, let real = resolveMic(),
+              let uid = inputDevices.first(where: { $0.id == real })?.uid else { return }
+        if AudioDevices.setDefaultInputDevice(real) {
+            UserDefaults.standard.set(uid, forKey: Self.handedBackKey)
+        }
+    }
+
+    /// Voxat is on again: take the default back, if it's still the mic we handed it to.
+    func reclaimDefaultInput() {
+        guard let uid = UserDefaults.standard.string(forKey: Self.handedBackKey) else { return }
+        UserDefaults.standard.removeObject(forKey: Self.handedBackKey)
+        guard let current = AudioDevices.defaultInputDevice(),
+              inputDevices.first(where: { $0.id == current })?.uid == uid,
+              let voxat = AudioDevices.device(uid: AudioDevices.virtualMicUID) else { return }
+        AudioDevices.setDefaultInputDevice(voxat)
     }
 
     /// The window or panel became visible (open the mic for the live waveform) or hidden.
@@ -205,6 +234,7 @@ final class AppModel: ObservableObject {
                 _ = await AVCaptureDevice.requestAccess(for: .audio)
             }
             profilesLoaded = true
+            if enabled { reclaimDefaultInput() }   // after a quit that handed it back
             if case .profile(let id)? = UIState.shared.selection, id != activeProfileID {
                 UIState.shared.selection = .profile(activeProfileID)
             }
@@ -453,6 +483,7 @@ final class AppModel: ObservableObject {
             micUID = real.uid
         }
         AudioDevices.setDefaultInputDevice(voxat)
+        UserDefaults.standard.removeObject(forKey: Self.handedBackKey)
     }
 
     var voxatMicIsDefault: Bool {
