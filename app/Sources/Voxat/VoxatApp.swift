@@ -4,7 +4,7 @@ import SwiftUI
 import Combine
 
 @main
-struct DenoiseApp: App {
+struct VoxatApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     var body: some Scene {
@@ -20,7 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var iconSubscription: AnyCancellable?
     private var titleSubscription: AnyCancellable?
 
-    static let statusAutosaveName = "DenoiseStatus"
+    static let statusAutosaveName = "VoxatStatus"
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        LegacyMigration.run()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
@@ -37,11 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// denoise://profile?name=Calls  (or ?id=<uuid>) switches profiles; denoise://toggle, denoise://bypass.
+    /// voxat://profile?name=Calls  (or ?id=<uuid>) switches profiles; voxat://toggle, voxat://bypass.
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
             let model = AppModel.shared
-            for url in urls where url.scheme == "denoise" {
+            for url in urls where url.scheme == "voxat" {
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 func q(_ k: String) -> String? { items.first { $0.name == k }?.value }
                 switch url.host {
@@ -89,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] running, bypass in
                 let name = running ? (bypass ? "mic" : "waveform.and.mic") : "mic.slash"
-                let image = NSImage(systemSymbolName: name, accessibilityDescription: "Denoise")
+                let image = NSImage(systemSymbolName: name, accessibilityDescription: "Voxat")
                 image?.isTemplate = true
                 self?.statusItem?.button?.image = image
             }
@@ -137,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .sink { [weak w] _, _ in w?.title = UIState.shared.title(model: AppModel.shared) }
             w.setContentSize(NSSize(width: 780, height: 560))
             w.contentMinSize = NSSize(width: 660, height: 440)
-            w.setFrameAutosaveName("DenoiseMain")
+            w.setFrameAutosaveName("VoxatMain")
             w.isReleasedWhenClosed = false
             w.center()
             window = w

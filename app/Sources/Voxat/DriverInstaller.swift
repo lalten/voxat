@@ -1,6 +1,6 @@
 import Foundation
 
-/// Installs the bundled DenoiseMic.driver into the system HAL plug-ins folder,
+/// Installs the bundled VoxatMic.driver into the system HAL plug-ins folder,
 /// using the standard macOS administrator prompt.
 enum DriverInstaller {
     enum State: Equatable {
@@ -10,16 +10,18 @@ enum DriverInstaller {
         case notBundled    // dev build without the driver inside the app
     }
 
-    static let installedURL = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/HAL/DenoiseMic.driver")
+    static let installedURL = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/HAL/VoxatMic.driver")
+    /// The driver from when the app was called Denoise; removed on install so only one virtual mic shows up.
+    static let legacyURL = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/HAL/DenoiseMic.driver")
 
     static var bundledURL: URL? {
-        guard let url = Bundle.main.resourceURL?.appendingPathComponent("DenoiseMic.driver"),
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("VoxatMic.driver"),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
 
     private static func binary(_ driver: URL) -> Data? {
-        try? Data(contentsOf: driver.appendingPathComponent("Contents/MacOS/DenoiseMic"))
+        try? Data(contentsOf: driver.appendingPathComponent("Contents/MacOS/VoxatMic"))
     }
 
     static var state: State {
@@ -33,13 +35,13 @@ enum DriverInstaller {
         guard let src = bundledURL else { throw InstallError.notBundled }
         let dest = installedURL.path
         try await runAsAdmin("""
-            rm -rf \(q(dest)) && cp -R \(q(src.path)) \(q(dest)) && chown -R root:wheel \(q(dest)) && killall coreaudiod
-            """, prompt: "Denoise wants to install its virtual microphone driver.")
+            rm -rf \(q(legacyURL.path)) \(q(dest)) && cp -R \(q(src.path)) \(q(dest)) && chown -R root:wheel \(q(dest)) && killall coreaudiod
+            """, prompt: "Voxat wants to install its virtual microphone driver.")
     }
 
     static func uninstall() async throws {
-        try await runAsAdmin("rm -rf \(q(installedURL.path)) && killall coreaudiod",
-                             prompt: "Denoise wants to remove its virtual microphone driver.")
+        try await runAsAdmin("rm -rf \(q(installedURL.path)) \(q(legacyURL.path)) && killall coreaudiod",
+                             prompt: "Voxat wants to remove its virtual microphone driver.")
     }
 
     enum InstallError: LocalizedError {

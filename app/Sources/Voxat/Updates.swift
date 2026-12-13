@@ -4,7 +4,7 @@ import Sparkle
 
 /// Sparkle auto-updates from GitHub Releases (feed: SUFeedURL in Info.plist).
 ///
-/// Denoise is a menu bar app that's rarely quit, so scheduled checks use Sparkle's "gentle reminders":
+/// Voxat is a menu bar app that's rarely quit, so scheduled checks use Sparkle's "gentle reminders":
 /// instead of popping a window mid-call, a found update shows up as a row in the menu bar panel and
 /// in General. Downloaded updates install when the app quits, or right away from that row.
 final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
@@ -49,7 +49,7 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
 
     func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem,
                                                               andInImmediateFocus immediateFocus: Bool) -> Bool {
-        // Only interrupt if the user is already looking at Denoise.
+        // Only interrupt if the user is already looking at Voxat.
         immediateFocus
     }
 

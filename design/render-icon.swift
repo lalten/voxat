@@ -1,4 +1,4 @@
-// Renders the Denoise app icon at any size. Usage: render-icon <size> <out.png>
+// Renders the Voxat app icon at any size. Usage: render-icon <size> <out.png>
 import AppKit
 import CoreGraphics
 

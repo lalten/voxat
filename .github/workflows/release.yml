@@ -146,7 +146,7 @@ jobs:
         run: |
           set -euo pipefail
           [ -s app/sparkle-public-key ] || { echo "::error::SPARKLE_PRIVATE_KEY is set but app/sparkle-public-key is empty"; exit 1; }
-          grep -q SUPublicEDKey build/Denoise.app/Contents/Info.plist
+          grep -q SUPublicEDKey build/Voxat.app/Contents/Info.plist
           KEY="$RUNNER_TEMP/sparkle.key"
           printf '%s' "$SPARKLE_PRIVATE_KEY" > "$KEY"
           SIG="$(app/.build/artifacts/sparkle/Sparkle/bin/sign_update --ed-key-file "$KEY" "$DMG")"
@@ -159,7 +159,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Denoise-${{ steps.version.outputs.version }}
+          name: Voxat-${{ steps.version.outputs.version }}
           path: |
             ${{ steps.dmg.outputs.path }}
             build/appcast.xml
@@ -180,21 +180,21 @@ jobs:
           flags=()
           [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
           if [ "${NOTARIZED:-}" = "true" ]; then
-            first_launch="2. Open Denoise (signed and notarized by Apple)."
+            first_launch="2. Open Voxat (signed and notarized by Apple)."
           else
-            first_launch="2. First launch: this build isn't notarized, so right-click the app → **Open** (or run \`xattr -dr com.apple.quarantine /Applications/Denoise.app\`)."
+            first_launch="2. First launch: this build isn't notarized, so right-click the app → **Open** (or run \`xattr -dr com.apple.quarantine /Applications/Voxat.app\`)."
           fi
           cat > notes-header.md <<NOTES
           ### Install
-          1. Open the DMG and drag **Denoise** to Applications.
+          1. Open the DMG and drag **Voxat** to Applications.
           $first_launch
-          3. Click **Install driver** in the app, then pick **Denoise Mic** as your microphone.
+          3. Click **Install driver** in the app, then pick **Voxat Mic** as your microphone.
           NOTES
           { cat notes-header.md; echo; cat build/changes.md; } > notes.md
           assets=("$DMG")
           [ -f build/appcast.xml ] && assets+=(build/appcast.xml)
           gh release create "$tag" "${assets[@]}" \
-            --title "Denoise $VERSION" \
+            --title "Voxat $VERSION" \
             --notes-file notes.md \
             ${flags[@]+"${flags[@]}"}
 

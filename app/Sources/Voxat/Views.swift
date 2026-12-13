@@ -242,7 +242,7 @@ struct WaveformLegend: View {
     var body: some View {
         HStack(spacing: 14) {
             legendItem(.primary.opacity(0.3), "Microphone")
-            legendItem(mint, "Denoise Mic")
+            legendItem(mint, "Voxat Mic")
         }
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -382,7 +382,7 @@ struct SidebarStatus: View {
         HStack(spacing: 10) {
             AppIconView(size: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Denoise").font(.body.weight(.medium))
+                Text("Voxat").font(.body.weight(.medium))
                 Text(model.statusTitle).font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -401,11 +401,11 @@ struct GeneralPane: View {
                     AppIconView(size: 44)
                         .overlay(alignment: .bottomTrailing) { statusBadge.offset(x: 3, y: 3) }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.starting ? "Starting Denoise…" : model.running ? "Denoise is running" : "Denoise is off")
+                        Text(model.starting ? "Starting Voxat…" : model.running ? "Voxat is running" : "Voxat is off")
                             .font(.headline)
                         Text(model.starting ? "Loading your effects."
-                             : model.running ? "Your processed voice is available as “Denoise Mic”."
-                             : "Turn it on to send your voice to “Denoise Mic”.")
+                             : model.running ? "Your processed voice is available as “Voxat Mic”."
+                             : "Turn it on to send your voice to “Voxat Mic”.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -440,7 +440,7 @@ struct GeneralPane: View {
                     Divider()
                     ForEach(model.inputDevices) { dev in Text(dev.name).tag(dev.uid) }
                 } label: {
-                    RowLabel("Source", model.running ? "Listening to \(model.activeMicName)." : "The microphone Denoise listens to.")
+                    RowLabel("Source", model.running ? "Listening to \(model.activeMicName)." : "The microphone Voxat listens to.")
                 }
             }
 
@@ -459,7 +459,7 @@ struct GeneralPane: View {
 
             Section("Startup") {
                 Toggle(isOn: $model.launchAtLogin) {
-                    RowLabel("Open at login", "Keeps “Denoise Mic” working after a restart.")
+                    RowLabel("Open at login", "Keeps “Voxat Mic” working after a restart.")
                 }
                 .toggleStyle(.switch)
             }
@@ -495,9 +495,9 @@ struct DriverSetupSection: View {
             Section {
                 HStack(spacing: 12) {
                     SettingsIcon(symbol: "puzzlepiece.extension.fill", color: .blue, size: 32)
-                    RowLabel(outdated ? "Driver update available" : "Install the Denoise Mic driver",
+                    RowLabel(outdated ? "Driver update available" : "Install the Voxat Mic driver",
                              model.driverState == .notBundled ? "Rebuild with scripts/build-app.sh to bundle the driver."
-                                                              : "Adds “Denoise Mic” to your Mac. Needs your password once.")
+                                                              : "Adds “Voxat Mic” to your Mac. Needs your password once.")
                     Spacer()
                     if model.driverBusy { ProgressView().controlSize(.small) }
                     Button(outdated ? "Update" : "Install") { model.installDriver() }
@@ -633,7 +633,7 @@ struct ProfilePane: View {
     }
 }
 
-/// Mic → effects → Denoise Mic, as a horizontal strip of cards.
+/// Mic → effects → Voxat Mic, as a horizontal strip of cards.
 struct SignalFlow: View {
     @EnvironmentObject var model: AppModel
     let profile: Profile
@@ -647,7 +647,7 @@ struct SignalFlow: View {
                     EffectCard(profileID: profile.id, cfg: cfg, index: index, count: profile.effects.count)
                     FlowConnector(profileID: profile.id, insertAt: index + 1, emphasize: false)
                 }
-                FlowEndpoint(title: "Denoise Mic", symbol: "waveform", color: mint)
+                FlowEndpoint(title: "Voxat Mic", symbol: "waveform", color: mint)
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 2)
@@ -857,7 +857,7 @@ struct TestPane: View {
 
             if !model.running {
                 Section {
-                    Text("Turn Denoise on to record a sample.").foregroundStyle(.secondary)
+                    Text("Turn Voxat on to record a sample.").foregroundStyle(.secondary)
                 }
             }
         }
@@ -905,7 +905,7 @@ struct DriverPane: View {
                         }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(driverTitle).font(.headline)
-                        Text("Provides the “Denoise Mic” input to every app.").font(.callout).foregroundStyle(.secondary)
+                        Text("Provides the “Voxat Mic” input to every app.").font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if model.driverBusy { ProgressView().controlSize(.small) }
@@ -933,7 +933,7 @@ struct DriverPane: View {
                         Button("Uninstall…", role: .destructive) { model.uninstallDriver() }
                             .disabled(model.driverBusy)
                     } label: {
-                        RowLabel("Remove driver", "Removes “Denoise Mic” from your Mac.")
+                        RowLabel("Remove driver", "Removes “Voxat Mic” from your Mac.")
                     }
                 }
             }
@@ -961,8 +961,8 @@ struct MenuPanel: View {
             HStack(spacing: 10) {
                 AppIconView(size: 32)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Denoise").font(.headline)
-                    Text(model.running ? "Feeding “Denoise Mic”" : model.statusTitle)
+                    Text("Voxat").font(.headline)
+                    Text(model.running ? "Feeding “Voxat Mic”" : model.statusTitle)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -1032,8 +1032,8 @@ struct MenuPanel: View {
                     MenuRow(title: "Check for Updates…") { updates.checkForUpdates() }
                         .disabled(!updates.canCheck)
                 }
-                MenuRow(title: "Open Denoise…") { AppDelegate.shared?.showWindow() }
-                MenuRow(title: "Quit Denoise", shortcut: "⌘Q") { NSApp.terminate(nil) }
+                MenuRow(title: "Open Voxat…") { AppDelegate.shared?.showWindow() }
+                MenuRow(title: "Quit Voxat", shortcut: "⌘Q") { NSApp.terminate(nil) }
             }
             .padding(5)
         }
@@ -1132,7 +1132,7 @@ struct UpdatesSection: View {
                 .toggleStyle(.switch)
                 Toggle(isOn: Binding(get: { updates.automaticallyDownloads },
                                      set: { updates.automaticallyDownloads = $0 })) {
-                    RowLabel("Download updates in the background", "Installs the next time Denoise quits.")
+                    RowLabel("Download updates in the background", "Installs the next time Voxat quits.")
                 }
                 .toggleStyle(.switch)
                 .disabled(!updates.automaticallyChecks)

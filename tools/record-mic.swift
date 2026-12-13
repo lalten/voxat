@@ -1,4 +1,4 @@
-// Records from the "Denoise Mic" virtual device (what apps hear) and reports level + dropouts.
+// Records from the "Voxat Mic" virtual device (what apps hear) and reports level + dropouts.
 // Usage: swift tools/record-mic.swift [seconds=6] [out.wav]
 // Note: Clear outputs exact digital silence between words, with smooth fades; a dropout from the
 // pipeline is an abrupt cut. Inspect the edges of any gap before calling it a bug.
@@ -8,7 +8,7 @@ import CoreAudio
 setvbuf(stdout, nil, _IONBF, 0)
 let args = CommandLine.arguments
 let seconds = args.count > 1 ? Double(args[1]) ?? 6 : 6
-let outPath = args.count > 2 ? args[2] : FileManager.default.temporaryDirectory.appendingPathComponent("denoise-mic.wav").path
+let outPath = args.count > 2 ? args[2] : FileManager.default.temporaryDirectory.appendingPathComponent("voxat-mic.wav").path
 
 func device(uid: String) -> AudioObjectID? {
     var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
@@ -23,7 +23,7 @@ func device(uid: String) -> AudioObjectID? {
 }
 
 func run() {
-    guard var mic = device(uid: "DenoiseMic_UID") else { print("Denoise Mic device not found (driver installed?)"); exit(1) }
+    guard var mic = device(uid: "VoxatMic_UID") else { print("Voxat Mic device not found (driver installed?)"); exit(1) }
     let engine = AVAudioEngine()
     AudioUnitSetProperty(engine.inputNode.audioUnit!, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &mic, 4)
     let fmt = engine.inputNode.outputFormat(forBus: 0)
@@ -56,7 +56,7 @@ func run() {
         }
         print(String(format: "first audio at %.3fs", Double(first) / rate))
     } else {
-        print("all silent: is Denoise running?")
+        print("all silent: is Voxat running?")
     }
     print("exact-zero gaps:", gaps.isEmpty ? "none" : gaps.map { String(format: "%.3fs (%.0f ms)", $0.0, $0.1) }.joined(separator: ", "))
 

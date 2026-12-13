@@ -8,8 +8,8 @@ struct AudioDevice: Identifiable, Hashable {
 }
 
 enum AudioDevices {
-    static let virtualMicUID = "DenoiseMic_UID"
-    static let feedUID = "DenoiseMic_2_UID"
+    static let virtualMicUID = "VoxatMic_UID"
+    static let feedUID = "VoxatMic_2_UID"
 
     private static func address(_ selector: AudioObjectPropertySelector,
                                 _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {

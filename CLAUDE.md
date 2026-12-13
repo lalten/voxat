@@ -1,13 +1,13 @@
-# Denoise: agent notes
+# Voxat: agent notes
 
-A macOS virtual mic: real mic → Audio Unit effect chain (Supertone Clear etc.) → "Denoise Mic"
+A macOS virtual mic: real mic → Audio Unit effect chain (Supertone Clear etc.) → "Voxat Mic"
 input device. Menu bar app + settings window. Personal Krisp replacement; see README for features.
 
 ## Build & run
 
 ```sh
-scripts/build-app.sh                          # driver + app + icon → build/Denoise.app (~1 min clean)
-pkill -x Denoise; open build/Denoise.app      # relaunch after every build
+scripts/build-app.sh                          # driver + app + icon → build/Voxat.app (~1 min clean)
+pkill -x Voxat; open build/Voxat.app      # relaunch after every build
 ```
 
 - **Command Line Tools only, no Xcode.** No `xcodebuild`, no Xcode projects. Everything is SwiftPM + `swiftc` + scripts.
@@ -24,14 +24,14 @@ pkill -x Denoise; open build/Denoise.app      # relaunch after every build
 ## Verify without clicking
 
 - `swift tools/screenshot.swift /tmp/x.png`, then Read the PNG: screenshots the window even when it's in the background.
-  To screenshot a specific pane: `defaults write local.denoise.app pane general|test|driver|profile:<UUID>`, then relaunch.
+  To screenshot a specific pane: `defaults write dev.awad.voxat pane general|test|driver|profile:<UUID>`, then relaunch.
   The menu bar popover can't be captured (needs a real click).
-- `swift tools/record-mic.swift 6`: records what apps hear from Denoise Mic and reports exact-zero gaps.
+- `swift tools/record-mic.swift 6`: records what apps hear from Voxat Mic and reports exact-zero gaps.
   Clear outputs true silence between words with smooth fades. Only abrupt cuts are pipeline dropouts.
-- Drive the app via URL: `open 'denoise://profile?name=Default'`, `denoise://toggle`, `denoise://bypass`.
-- State on disk: `~/Library/Application Support/Denoise/profiles.plist` (binary; read with `plistlib`),
-  prefs in `defaults read local.denoise.app`.
-- Logs: `log show --last 2m --predicate 'process == "Denoise"'`.
+- Drive the app via URL: `open 'voxat://profile?name=Default'`, `voxat://toggle`, `voxat://bypass`.
+- State on disk: `~/Library/Application Support/Voxat/profiles.plist` (binary; read with `plistlib`),
+  prefs in `defaults read dev.awad.voxat`.
+- Logs: `log show --last 2m --predicate 'process == "Voxat"'`.
 
 ## Architecture
 
@@ -41,14 +41,14 @@ pkill -x Denoise; open build/Denoise.app      # relaunch after every build
 | `AppModel.swift` | `@MainActor` singleton: run state, device handling, profiles, plugin pool, persistence, driver install, test playback. |
 | `Profiles.swift` | Codable `Profile`/`EffectConfig` (plugin state = binary-plist `fullState` blob). |
 | `Views.swift` | All SwiftUI: sidebar, panes, `SignalFlow` strip, `LiveWaveform`, `MenuPanel`. |
-| `DenoiseApp.swift` | AppDelegate: `NSStatusItem` + popover, `NSSplitViewController` window, URL scheme. |
+| `VoxatApp.swift` | AppDelegate: `NSStatusItem` + popover, `NSSplitViewController` window, URL scheme. |
 | `DriverInstaller.swift` | Copies bundled driver via `osascript … with administrator privileges`. |
 | `AudioDevices.swift`, `RingBuffer.swift` | CoreAudio helpers; lock-free ring + `AtomicFloat`. |
 
 Key facts:
 - **Driver** = BlackHole (GPL, submodule) compiled with defines in `build-driver.sh`: 1 channel; visible input-only
-  "Denoise Mic" (`DenoiseMic_UID`) + hidden output-only "Denoise Mic Feed" (`DenoiseMic_2_UID`) sharing one ring buffer.
-  The app writes to the hidden feed (found via UID translate). If the app isn't writing, Denoise Mic outputs silence.
+  "Voxat Mic" (`VoxatMic_UID`) + hidden output-only "Voxat Mic Feed" (`VoxatMic_2_UID`) sharing one ring buffer.
+  The app writes to the hidden feed (found via UID translate). If the app isn't writing, Voxat Mic outputs silence.
 - **Realtime rules** (mic/output callbacks in Pipeline): no allocation, locks, ObjC messaging or Swift arrays.
   Shared state goes through `Atomic`/`AtomicFloat`. Engine teardown uses the `processingEnabled`/`inRender` handshake.
   Any chain change = full `pipeline.stop()/start()` (rebuild engine; ~100 ms gap). Don't hot-swap nodes.
@@ -62,7 +62,7 @@ Key facts:
   by component key with the saved `fullState` applied. Only missing plugins load, in the background.
   Spares idle >10 min are released. Loading Clear takes seconds, so never load on the audio path.
 - Testing switches: Clear gates silence to exact zeros, so use speech: `say "…" &`, record with
-  `tools/record-mic.swift`, switch mid-sentence via `denoise://profile?name=…`, and check the RMS envelope.
+  `tools/record-mic.swift`, switch mid-sentence via `voxat://profile?name=…`, and check the RMS envelope.
   If the user has headphones on, `say` won't reach the mic.
 - `AUAudioUnit.latency` is 0 until the engine starts; `latencyCache` is refreshed in `updateLatency()`.
 - Restarts trigger on mic sample-rate change (AirPods switching profile), device loss, and default-input change.
@@ -81,7 +81,7 @@ The user's bar is native macOS polish (System Settings style). Rex's Settings wi
 - Colored `SettingsIcon` tiles. App accent for live/processed audio is `mint`. Follow system appearance; don't force dark.
 - Verify every UI change with a screenshot before reporting it done.
 - New menu bar status items land behind the notch on a crowded bar; the app seeds
-  `NSStatusItem Preferred Position DenoiseStatus` so it starts near the clock.
+  `NSStatusItem Preferred Position VoxatStatus` so it starts near the clock.
 
 ## Releases
 
@@ -90,7 +90,7 @@ The user's bar is native macOS polish (System Settings style). Rex's Settings wi
 Release. `dry_run` = artifact only; use it to test workflow changes. Must run on a macOS 26+ runner (SDK stamp).
 Signing is optional: with secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `NOTARY_API_KEY`, `NOTARY_KEY_ID`,
 `NOTARY_ISSUER_ID` the workflow Developer ID-signs and notarizes; without them it's ad-hoc. Builds always use the
-hardened runtime + `app/Denoise.entitlements` (audio-input, disable-library-validation for third-party AUs).
+hardened runtime + `app/Voxat.entitlements` (audio-input, disable-library-validation for third-party AUs).
 Verified: Clear loads and processes under the hardened runtime with just those two entitlements.
 
 **Auto-updates: Sparkle 2** (SwiftPM dep; `Updates.swift`). Feed = `releases/latest/download/appcast.xml`
@@ -101,7 +101,14 @@ build-app.sh leaves the Sparkle keys out of Info.plist and all update UI hides. 
 (`generate_keys --account denoise -x file` to export). Background app → "gentle reminders": a found update shows as a
 menu-panel row, not a popup. build-app.sh copies Sparkle.framework into Contents/Frameworks and signs its helpers.
 
+## Rename history
+
+Formerly **Denoise** (bundle `local.denoise.app`, driver `DenoiseMic.driver`, device "Denoise Mic", `denoise://`).
+`LegacyMigration.swift` copies old prefs + Application Support once; installing the driver also deletes
+`/Library/Audio/Plug-Ins/HAL/DenoiseMic.driver`. The Sparkle key's keychain account is still named `denoise`.
+The local checkout may still live at `~/code/denoise`.
+
 ## Repo
 
-Private: github.com/logaretm/denoise, branch `main`. Clone with `--recursive` (BlackHole submodule).
+Private: github.com/logaretm/voxat, branch `main`. Clone with `--recursive` (BlackHole submodule).
 Commits: **no `Co-Authored-By: Claude` trailer** or other AI attribution in commit messages.

@@ -636,7 +636,7 @@ final class AppModel: ObservableObject {
                 let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                                       styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                       backing: .buffered, defer: false)
-                window.title = "\(slot.name) — Denoise"
+                window.title = "\(slot.name) — Voxat"
                 window.contentViewController = vc
                 window.setContentSize(size)
                 window.isReleasedWhenClosed = false
@@ -659,7 +659,7 @@ final class AppModel: ObservableObject {
 
     private static var supportDir: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Denoise", isDirectory: true)
+            .appendingPathComponent("Voxat", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -679,7 +679,7 @@ final class AppModel: ObservableObject {
             let data = try encoder.encode(ProfilesFile(profiles: profiles, activeProfileID: activeProfileID))
             try data.write(to: Self.profilesURL, options: .atomic)
         } catch {
-            NSLog("Denoise: failed to save profiles: \(error)")
+            NSLog("Voxat: failed to save profiles: \(error)")
         }
     }
 

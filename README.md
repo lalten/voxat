@@ -1,11 +1,17 @@
-# Denoise
+# Voxat
 
-A native macOS virtual microphone. It takes your real mic, runs it through a chain of
-Audio Unit effects (e.g. Supertone Clear), and exposes the result as the **Denoise Mic**
-input device for Zoom, Meet, Discord, OBS, and everything else.
+**Your plugins, on your mic, in every app.**
+
+Voxat is a plugin rack for your microphone on macOS. It runs your real mic through a chain
+of the Audio Unit effects you already own (Supertone Clear, an EQ, a compressor, anything)
+and exposes the result as the **Voxat Mic** input device for Zoom, Meet, Discord, OBS, and
+everything else. Use it for noise removal, a broadcast voice, or both, with profiles to
+switch between them.
+
+*Voxat* is "vox" with the Arabic plural ending *-āt*: voices.
 
 ```
-real mic ─► Denoise.app (profile's effect chain) ─► hidden "Denoise Mic Feed" ─► "Denoise Mic" ─► your apps
+real mic ─► Voxat.app (profile's effect chain) ─► hidden "Voxat Mic Feed" ─► "Voxat Mic" ─► your apps
 ```
 
 ## Features
@@ -13,7 +19,7 @@ real mic ─► Denoise.app (profile's effect chain) ─► hidden "Denoise Mic 
 - **Profiles**: each profile saves its effect chain, plugin settings, and on/off state.
   There's always a Default profile. Switch from the menu bar in one click: the new chain
   warms up on live audio alongside the current one, then crossfades in with no gap.
-- **Signal-flow editor**: Microphone → effect cards → Denoise Mic. Drag to reorder, ＋ to
+- **Signal-flow editor**: Microphone → effect cards → Voxat Mic. Drag to reorder, ＋ to
   insert anywhere, open each plugin's own UI.
 - **Live waveform**: raw mic (grey) vs. what apps hear (mint), with a "compare with raw
   mic" switch.
@@ -21,20 +27,20 @@ real mic ─► Denoise.app (profile's effect chain) ─► hidden "Denoise Mic 
 - **Driver install** from inside the app (admin prompt), plus diagnostics (latency,
   clock drift, dropouts).
 - **URL scheme** for hotkeys/Shortcuts/Raycast:
-  `denoise://profile?name=Calls`, `denoise://toggle`, `denoise://bypass`.
+  `voxat://profile?name=Calls`, `voxat://toggle`, `voxat://bypass`.
 
 ## Build
 
 Requires macOS 15+ and the Xcode Command Line Tools (full Xcode not needed).
 
 ```sh
-git clone --recursive <repo-url> denoise   # or: git submodule update --init
-cd denoise
-scripts/build-app.sh                        # builds the driver + build/Denoise.app (driver bundled inside)
-open build/Denoise.app                      # allow mic access, then click "Install driver"
+git clone --recursive <repo-url> voxat   # or: git submodule update --init
+cd voxat
+scripts/build-app.sh                        # builds the driver + build/Voxat.app (driver bundled inside)
+open build/Voxat.app                      # allow mic access, then click "Install driver"
 ```
 
-Then pick **Denoise Mic** as the microphone in your apps.
+Then pick **Voxat Mic** as the microphone in your apps.
 
 The driver can be reinstalled or removed from the Driver pane, or with
 `sudo scripts/install-driver.sh` / `sudo scripts/uninstall-driver.sh`.
@@ -43,10 +49,10 @@ The driver can be reinstalled or removed from the Driver pane, or with
 
 Run **Actions → Release → Run workflow** on GitHub (or `gh workflow run release.yml -f bump=minor`).
 Pick a bump (patch/minor/major) from the latest `v*` tag or type an exact version. The workflow
-builds on a macOS 26 runner, tags `vX.Y.Z`, and publishes a GitHub Release with `Denoise-X.Y.Z.dmg`.
+builds on a macOS 26 runner, tags `vX.Y.Z`, and publishes a GitHub Release with `Voxat-X.Y.Z.dmg`.
 Tick **dry_run** to only build the DMG as a workflow artifact.
 
-Locally: `VERSION=1.2.3 scripts/build-app.sh && scripts/make-dmg.sh` → `build/Denoise-1.2.3.dmg`.
+Locally: `VERSION=1.2.3 scripts/build-app.sh && scripts/make-dmg.sh` → `build/Voxat-1.2.3.dmg`.
 
 Installed apps update themselves with [Sparkle](https://sparkle-project.org): each release
 publishes a signed `appcast.xml`, and the app checks the latest release daily (General →
@@ -59,17 +65,17 @@ app → **Open**.
 
 | Path | What |
 |---|---|
-| `app/Sources/Denoise/Pipeline.swift` | Realtime audio: mic AUHAL → AVAudioEngine (manual rendering) → ring buffer → drift-compensating resampler → virtual device |
-| `app/Sources/Denoise/AppModel.swift` | App state, profiles, plugin pool, persistence |
-| `app/Sources/Denoise/Views.swift` | SwiftUI: settings window, signal flow, menu bar panel |
-| `app/Sources/Denoise/DriverInstaller.swift` | Installs the bundled driver with an admin prompt |
+| `app/Sources/Voxat/Pipeline.swift` | Realtime audio: mic AUHAL → AVAudioEngine (manual rendering) → ring buffer → drift-compensating resampler → virtual device |
+| `app/Sources/Voxat/AppModel.swift` | App state, profiles, plugin pool, persistence |
+| `app/Sources/Voxat/Views.swift` | SwiftUI: settings window, signal flow, menu bar panel |
+| `app/Sources/Voxat/DriverInstaller.swift` | Installs the bundled driver with an admin prompt |
 | `design/render-icon.swift` | Draws the app icon (rendered at build time) |
 | `scripts/` | Build/install scripts |
 | `vendor/BlackHole` | Driver source (submodule), built with custom device names |
 
 ## Notes
 
-- Profiles live in `~/Library/Application Support/Denoise/profiles.plist`.
+- Profiles live in `~/Library/Application Support/Voxat/profiles.plist`.
 - Effects must support mono (Clear does). Only Audio Units are hosted, not VST3.
 - Clear's default settings pass audio through unchanged: turn Ambience and Voice Reverb
   down in its window.

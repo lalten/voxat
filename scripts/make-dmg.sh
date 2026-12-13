@@ -1,12 +1,12 @@
 #!/bin/bash
-# Packages build/Denoise.app into build/Denoise-<version>.dmg (drag-to-Applications layout).
+# Packages build/Voxat.app into build/Voxat-<version>.dmg (drag-to-Applications layout).
 # Run scripts/build-app.sh first. Prints the DMG path on the last line.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/build/Denoise.app"
+APP="$ROOT/build/Voxat.app"
 [ -d "$APP" ] || { echo "Missing $APP; run scripts/build-app.sh first" >&2; exit 1; }
 VERSION="$(defaults read "$APP/Contents/Info.plist" CFBundleShortVersionString)"
-DMG="$ROOT/build/Denoise-$VERSION.dmg"
+DMG="$ROOT/build/Voxat-$VERSION.dmg"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
@@ -16,7 +16,7 @@ cp "$APP/Contents/Resources/AppIcon.icns" "$STAGE/.VolumeIcon.icns"
 
 rm -f "$DMG"
 RW="$STAGE.rw.dmg"
-hdiutil create -quiet -volname "Denoise $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDRW -ov "$RW"
+hdiutil create -quiet -volname "Voxat $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDRW -ov "$RW"
 # Give the mounted volume the app's icon.
 MNT="$(hdiutil attach -nobrowse -noautoopen "$RW" | awk -F'\t' '/\/Volumes\// {print $NF}')"
 SetFile -a C "$MNT" 2>/dev/null || true

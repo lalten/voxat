@@ -10,7 +10,7 @@ enum PipelineError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .driverMissing: return "Denoise Mic driver is not installed."
+        case .driverMissing: return "Voxat Mic driver is not installed."
         case .noComponent: return "Could not find the system audio I/O component."
         case .coreAudio(let s, let what): return "\(what) failed (\(s))."
         }
@@ -23,7 +23,7 @@ private func check(_ status: OSStatus, _ what: String) throws {
 }
 
 /// mic (AUHAL) -> effect chain (AVAudioEngine, realtime manual rendering) -> ring buffer
-///   -> drift-compensating resampler -> hidden "Denoise Mic Feed" device -> "Denoise Mic" input.
+///   -> drift-compensating resampler -> hidden "Voxat Mic Feed" device -> "Voxat Mic" input.
 final class Pipeline: @unchecked Sendable {
     static let maxFrames = 4096
     static let preferredOutputRate = 48000.0

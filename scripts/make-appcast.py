@@ -40,9 +40,9 @@ tag_url = url.rsplit("/download/", 1)[0] + f"/tag/v{version}"
 xml = f"""<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Denoise</title>
+    <title>Voxat</title>
     <item>
-      <title>Denoise {html.escape(version)}</title>
+      <title>Voxat {html.escape(version)}</title>
       <pubDate>{formatdate(usegmt=True)}</pubDate>
       <sparkle:version>{html.escape(build)}</sparkle:version>
       <sparkle:shortVersionString>{html.escape(version)}</sparkle:shortVersionString>
