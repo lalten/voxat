@@ -69,7 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             Updates.shared.start()
             setUpStatusItem()
             MicWatcher.shared.start()
-            if !launchedAtLogin { showWindow() }
+            if Onboarding.isNeeded {
+                showSetup()
+            } else if !launchedAtLogin {
+                showWindow()
+            }
         }
     }
 
@@ -101,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     UIState.shared.selection = .pane(.test)
                     showWindow()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { AppModel.shared.startTest() }
+                case "setup":
+                    showSetup()
                 case "menu":
                     if popover?.isShown != true { togglePopover(nil) }
                 default:
@@ -243,6 +249,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 NSApp.activate(ignoringOtherApps: true)
             }
         }
+    }
+
+    /// The first-run setup window; finishing it opens the main window.
+    @MainActor
+    func showSetup() {
+        popover?.performClose(nil)
+        OnboardingWindow.shared.onFinish = { [weak self] in self?.showWindow() }
+        OnboardingWindow.shared.show()
     }
 
     @MainActor

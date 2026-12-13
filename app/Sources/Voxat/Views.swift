@@ -1049,6 +1049,14 @@ struct DriverPane: View {
                 .padding(.vertical, 2)
             }
 
+            Section {
+                LabeledContent {
+                    Button("Show Setup Guide") { (NSApp.delegate as? AppDelegate)?.showSetup() }
+                } label: {
+                    RowLabel("Setup guide", "Mic access, driver, and using Voxat Mic in your apps, step by step.")
+                }
+            }
+
             Section("Diagnostics") {
                 LabeledContent("Added latency", value: model.running ? "\(Int(model.latencyMs.rounded())) ms" : "—")
                 LabeledContent("Buffer", value: model.running ? String(format: "%.1f ms", meters.bufferMs) : "—")

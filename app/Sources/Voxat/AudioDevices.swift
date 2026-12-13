@@ -77,6 +77,14 @@ enum AudioDevices {
         return id
     }
 
+    @discardableResult
+    static func setDefaultInputDevice(_ id: AudioObjectID) -> Bool {
+        var addr = address(kAudioHardwarePropertyDefaultInputDevice)
+        var dev = id
+        return AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil,
+                                          UInt32(MemoryLayout<AudioObjectID>.size), &dev) == noErr
+    }
+
     static func nominalSampleRate(_ id: AudioObjectID) -> Double {
         var addr = address(kAudioDevicePropertyNominalSampleRate)
         var rate: Float64 = 0

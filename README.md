@@ -21,6 +21,8 @@ real mic ─► Voxat.app (profile's effect chain) ─► hidden "Voxat Mic Feed
   enhancement model by Hendrik Schröter et al. It removes fans, keyboards, traffic and room
   noise at full 48 kHz quality, adds ~40 ms of latency and uses ~2.5% of a core. A Strength
   slider keeps some room sound if you want it. It's the default when Supertone Clear isn't installed.
+- **Guided setup**: first launch walks through mic access, the driver, a live "say something"
+  check, and picking Voxat Mic in your apps. Each step ticks itself off as it happens.
 - **Mic only when needed**: Voxat opens your microphone only while an app is using Voxat
   Mic (or Voxat's own window is showing), so macOS doesn't show it as recording all day.
   Waking up takes about 0.1 s.

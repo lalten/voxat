@@ -200,13 +200,14 @@ final class AppModel: ObservableObject {
 
         Task {
             await restoreProfiles()
-            if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+            // New users get the question from the setup window, with an explanation first.
+            if Onboarding.isDone, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
                 _ = await AVCaptureDevice.requestAccess(for: .audio)
             }
             profilesLoaded = true
-        if case .profile(let id)? = UIState.shared.selection, id != activeProfileID {
-            UIState.shared.selection = .profile(activeProfileID)
-        }
+            if case .profile(let id)? = UIState.shared.selection, id != activeProfileID {
+                UIState.shared.selection = .profile(activeProfileID)
+            }
             starting = false
             watchVoxatMic()
             reconcile()
@@ -442,6 +443,22 @@ final class AppModel: ObservableObject {
     }
 
     func toggle() { setEnabled(!enabled) }
+
+    /// Makes "Voxat Mic" the Mac's default input, so apps that follow the default use it.
+    /// Pins the current real mic first: "System Default" would otherwise stop meaning that mic.
+    func makeVoxatMicDefault() {
+        guard let voxat = AudioDevices.device(uid: AudioDevices.virtualMicUID) else { return }
+        if micUID == Self.systemDefaultUID, let def = AudioDevices.defaultInputDevice(),
+           let real = inputDevices.first(where: { $0.id == def }) {
+            micUID = real.uid
+        }
+        AudioDevices.setDefaultInputDevice(voxat)
+    }
+
+    var voxatMicIsDefault: Bool {
+        guard let voxat = AudioDevices.device(uid: AudioDevices.virtualMicUID) else { return false }
+        return AudioDevices.defaultInputDevice() == voxat
+    }
 
     func restart() {
         let wasRunning = running
