@@ -464,6 +464,7 @@ struct GeneralPane: View {
                 .toggleStyle(.switch)
             }
 
+            MicWarningsSection()
             UpdatesSection()
         }
     }
@@ -955,6 +956,7 @@ struct DriverPane: View {
 struct MenuPanel: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var updates = Updates.shared
+    @ObservedObject private var watcher = MicWatcher.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -971,6 +973,14 @@ struct MenuPanel: View {
                     .disabled(model.driverState == .notInstalled || model.driverState == .notBundled)
             }
             .padding(14)
+
+            if !watcher.warnings.isEmpty {
+                Divider()
+                VStack(spacing: 8) {
+                    ForEach(watcher.warnings) { MicWarningRow(warning: $0) }
+                }
+                .padding(12)
+            }
 
             Divider()
 
@@ -1147,5 +1157,80 @@ struct UpdatesSection: View {
                 }
             }
         }
+    }
+}
+
+/// Menu panel banner: an app is recording without Voxat Mic, or into a silent Voxat Mic.
+struct MicWarningRow: View {
+    let warning: MicWatcher.Warning
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.title3)
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.callout.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if warning.problem == .silent {
+                        Button("Turn On Voxat") { model.runningBinding.wrappedValue = true }
+                            .buttonStyle(.borderedProminent).tint(.orange)
+                    }
+                    Button("Ignore") { MicWatcher.shared.ignore(warning.bundleID) }
+                        .help("Don’t warn about \(warning.appName) again")
+                }
+                .controlSize(.small)
+                .padding(.top, 3)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.orange.opacity(0.12)))
+    }
+
+    private var title: String {
+        switch warning.problem {
+        case .bypassing: return "\(warning.appName) isn’t using Voxat Mic"
+        case .silent: return "\(warning.appName) hears silence"
+        }
+    }
+
+    private var detail: String {
+        switch warning.problem {
+        case .bypassing(let device):
+            return "It’s recording from \(device). Pick “Voxat Mic” in its audio settings."
+        case .silent:
+            return "It’s listening to Voxat Mic, but Voxat is off."
+        }
+    }
+}
+
+/// General → Alerts: the mic warning switch and ignored apps.
+struct MicWarningsSection: View {
+    @ObservedObject private var watcher = MicWatcher.shared
+
+    var body: some View {
+        Section("Alerts") {
+            Toggle(isOn: $watcher.isEnabled) {
+                RowLabel("Warn when an app skips Voxat Mic",
+                         "Flashes the menu bar icon if an app records from another microphone, or from Voxat Mic while Voxat is off.")
+            }
+            .toggleStyle(.switch)
+            if !watcher.ignored.isEmpty {
+                HStack {
+                    RowLabel("Ignored apps", watcher.ignored.compactMap(Self.appName).sorted().joined(separator: ", "))
+                    Spacer()
+                    Button("Reset") { watcher.resetIgnored() }
+                }
+            }
+        }
+    }
+
+    private static func appName(_ bundleID: String) -> String? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
+        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
     }
 }

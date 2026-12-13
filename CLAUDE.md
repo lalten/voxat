@@ -28,7 +28,11 @@ pkill -x Voxat; open build/Voxat.app      # relaunch after every build
   The menu bar popover can't be captured (needs a real click).
 - `swift tools/record-mic.swift 6`: records what apps hear from Voxat Mic and reports exact-zero gaps.
   Clear outputs true silence between words with smooth fades. Only abrupt cuts are pipeline dropouts.
-- Drive the app via URL: `open 'voxat://profile?name=Default'`, `voxat://toggle`, `voxat://bypass`.
+- Drive the app via URL: `open 'voxat://profile?name=Default'`, `voxat://toggle`, `voxat://bypass`, `voxat://menu`.
+- The menu bar panel: `open voxat://menu`, then `swift tools/screenshot.swift /tmp/m.png --menu`.
+- Mic warnings: `osascript -e 'tell application "QuickTime Player" to new audio recording'` makes a Dock app record
+  from the default input. Command-line recorders don't count (they're not apps). Quit QuickTime afterwards.
+- A fresh build's first launch loads Clear slowly (macOS re-validates plugins); wait before toggling.
 - State on disk: `~/Library/Application Support/Voxat/profiles.plist` (binary; read with `plistlib`),
   prefs in `defaults read dev.awad.voxat`.
 - Logs: `log show --last 2m --predicate 'process == "Voxat"'`.
@@ -42,6 +46,7 @@ pkill -x Voxat; open build/Voxat.app      # relaunch after every build
 | `Profiles.swift` | Codable `Profile`/`EffectConfig` (plugin state = binary-plist `fullState` blob). |
 | `Views.swift` | All SwiftUI: sidebar, panes, `SignalFlow` strip, `LiveWaveform`, `MenuPanel`. |
 | `VoxatApp.swift` | AppDelegate: `NSStatusItem` + popover, `NSSplitViewController` window, URL scheme. |
+| `MicWatcher.swift` | Warns (menu bar icon blinks → orange triangle, banner in the panel) when a Dock app records from a non-Voxat mic while Voxat is on, or from Voxat Mic while it's off. Core Audio process objects (macOS 14+), polled 1 Hz. Helpers map to their outer .app (Chrome's audio service → Chrome). |
 | `DriverInstaller.swift` | Copies bundled driver via `osascript … with administrator privileges`. |
 | `AudioDevices.swift`, `RingBuffer.swift` | CoreAudio helpers; lock-free ring + `AtomicFloat`. |
 

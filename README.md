@@ -23,11 +23,13 @@ real mic ─► Voxat.app (profile's effect chain) ─► hidden "Voxat Mic Feed
   insert anywhere, open each plugin's own UI.
 - **Live waveform**: raw mic (grey) vs. what apps hear (mint), with a "compare with raw
   mic" switch.
+- **Mic warnings**: the menu bar icon flashes if an app records from another microphone
+  while Voxat is on, or listens to a silent Voxat Mic while it's off.
 - **Test**: record 10 s, then play back the processed and original versions.
 - **Driver install** from inside the app (admin prompt), plus diagnostics (latency,
   clock drift, dropouts).
 - **URL scheme** for hotkeys/Shortcuts/Raycast:
-  `voxat://profile?name=Calls`, `voxat://toggle`, `voxat://bypass`.
+  `voxat://profile?name=Calls`, `voxat://toggle`, `voxat://menu`, `voxat://bypass`.
 
 ## Build
 

@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppDelegate.shared = self
             Updates.shared.start()
             setUpStatusItem()
+            MicWatcher.shared.start()
             showWindow()
         }
     }
@@ -41,7 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// voxat://profile?name=Calls  (or ?id=<uuid>) switches profiles; voxat://toggle, voxat://bypass.
+    /// voxat://profile?name=Calls  (or ?id=<uuid>) switches profiles; voxat://toggle, voxat://bypass;
+    /// voxat://menu opens the menu bar panel.
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
             let model = AppModel.shared
@@ -58,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     model.toggle()
                 case "bypass":
                     model.bypassAll.toggle()
+                case "menu":
+                    if popover?.isShown != true { togglePopover(nil) }
                 default:
                     showWindow()
                 }
@@ -89,14 +93,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover = pop
 
         let model = AppModel.shared
-        iconSubscription = model.$running.combineLatest(model.$bypassAll)
+        iconSubscription = model.$running.combineLatest(model.$bypassAll, MicWatcher.shared.$warnings)
             .receive(on: RunLoop.main)
-            .sink { [weak self] running, bypass in
-                let name = running ? (bypass ? "mic" : "waveform.and.mic") : "mic.slash"
-                let image = NSImage(systemSymbolName: name, accessibilityDescription: "Voxat")
-                image?.isTemplate = true
-                self?.statusItem?.button?.image = image
+            .sink { [weak self] running, bypass, warnings in
+                self?.updateStatusIcon(running: running, bypass: bypass, warnings: warnings)
             }
+    }
+
+    private var lastWarningIDs: Set<String> = []
+    private var blinkTimer: Timer?
+    private var blinkOn = false
+
+    /// Normal icon reflects run state. While an app records without Voxat Mic (or into a silent
+    /// Voxat Mic), it becomes an orange warning; a newly affected app makes it blink a few times first.
+    @MainActor
+    private func updateStatusIcon(running: Bool, bypass: Bool, warnings: [MicWatcher.Warning]) {
+        guard let button = statusItem?.button else { return }
+        let normalName = running ? (bypass ? "mic" : "waveform.and.mic") : "mic.slash"
+        let normal = NSImage(systemSymbolName: normalName, accessibilityDescription: "Voxat")
+        normal?.isTemplate = true
+
+        let ids = Set(warnings.map(\.id))
+        let isNew = !ids.subtracting(lastWarningIDs).isEmpty
+        lastWarningIDs = ids
+
+        guard let first = warnings.first else {
+            blinkTimer?.invalidate(); blinkTimer = nil
+            button.image = normal
+            button.toolTip = "Voxat"
+            return
+        }
+        let warn = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Microphone warning")?
+            .withSymbolConfiguration(.init(paletteColors: [.black, .systemOrange]))
+        switch first.problem {
+        case .bypassing(let device): button.toolTip = "\(first.appName) is recording from \(device), not Voxat Mic"
+        case .silent: button.toolTip = "\(first.appName) is listening to Voxat Mic, but Voxat is off"
+        }
+        guard isNew else {
+            if blinkTimer == nil { button.image = warn }
+            return
+        }
+        blinkTimer?.invalidate()
+        var flips = 0
+        blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, let button = self.statusItem?.button else { timer.invalidate(); return }
+                flips += 1
+                self.blinkOn.toggle()
+                button.image = self.blinkOn ? warn : normal
+                if flips >= 9 {   // ends on the warning icon
+                    timer.invalidate(); self.blinkTimer = nil
+                    button.image = warn
+                }
+            }
+        }
+        button.image = warn
+        blinkOn = true
     }
 
     @objc private func togglePopover(_ sender: Any?) {
