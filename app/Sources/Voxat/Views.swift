@@ -987,7 +987,7 @@ struct EffectCard: View {
     var body: some View {
         let active = model.isActive(profileID)
         let status = model.status(of: cfg, in: profileID)
-        let broken = status == .missing || status == .failed
+        let broken = status == .missing || status == .failed || status == .crashed
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 SettingsIcon(symbol: broken ? "exclamationmark.triangle.fill" : BuiltIn.symbol(name: cfg.name, maker: cfg.maker),
@@ -1014,6 +1014,9 @@ struct EffectCard: View {
                 case .failed:
                     Text("Couldn’t load").font(.caption.weight(.medium)).foregroundStyle(.red)
                         .help("\(cfg.name) failed to load. Replace it or remove it.")
+                case .crashed:
+                    Text("Crashed while loading").font(.caption.weight(.medium)).foregroundStyle(.red)
+                        .help("\(cfg.name) made Voxat quit while loading, so it's turned off. Try again from the ⋯ menu, or replace it.")
                 case .ok:
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
                 }
@@ -1037,6 +1040,9 @@ struct EffectCard: View {
                     Button("Move Left") { model.moveEffect(cfg.id, by: -1, in: profileID) }.disabled(index == 0)
                     Button("Move Right") { model.moveEffect(cfg.id, by: 1, in: profileID) }.disabled(index == count - 1)
                     Divider()
+                    if model.status(of: cfg, in: profileID) == .crashed {
+                        Button("Try Loading Again") { model.retryPlugin(cfg.componentKey) }
+                    }
                     Button("Remove", role: .destructive) { model.removeEffect(cfg.id, from: profileID) }
                 } label: {
                     Image(systemName: "ellipsis")

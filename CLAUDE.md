@@ -128,7 +128,11 @@ Release. `dry_run` = artifact only; use it to test workflow changes. Must run on
 Signing is optional: with secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `NOTARY_API_KEY`, `NOTARY_KEY_ID`,
 `NOTARY_ISSUER_ID` the workflow Developer ID-signs and notarizes; without them it's ad-hoc. Builds always use the
 hardened runtime + `app/Voxat.entitlements` (audio-input, disable-library-validation for third-party AUs).
-Verified: Clear loads and processes under the hardened runtime with just those two entitlements.
+Also `disable-executable-page-protection`: the newer, renamed "Antinode Clear" (copy-protected) crashed v0.1.0 at load
+with KERN_CODESIGN_ERROR in its own code (Sentry VOXAT-2); Clear 1.1.1 loads fine either way.
+**Plugin crash guard** (`PluginLoadGuard`): keys being loaded are persisted (`pluginsLoading`); whatever is still
+listed at launch crashed us and moves to `pluginsCrashed`. Those aren't loaded; the card shows "Crashed while
+loading" with Try Loading Again in ⋯. Simulate: `defaults write dev.awad.voxat pluginsLoading -array <key>`.
 
 **Auto-updates: Sparkle 2** (SwiftPM dep; `Updates.swift`). Feed = `releases/latest/download/appcast.xml`
 (newest non-prerelease). The release workflow signs the DMG with secret `SPARKLE_PRIVATE_KEY` and uploads a one-item

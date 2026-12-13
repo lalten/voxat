@@ -58,6 +58,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var switchingTo: UUID?
     /// The active chain's plugins are loading at launch.
     @Published private(set) var chainLoading = false
+    /// Plugins that crashed Voxat while loading. Not loaded again until the user asks (Try Again).
+    @Published private(set) var crashedPlugins: Set<String> = PluginLoadGuard.crashedAtLastRun()
 
     /// Loaded plugin instances not used by the active chain, kept warm for instant profile switches.
     private var unitPool: [String: [PooledUnit]] = [:]
@@ -615,12 +617,17 @@ final class AppModel: ObservableObject {
 
     /// Loads a brand-new plugin instance and records its defaults.
     private func loadUnit(_ desc: AudioComponentDescription) async throws -> AVAudioUnit {
+        let key = ComponentKey.make(desc)
+        guard !crashedPlugins.contains(key) else { throw PluginCrashedError() }
+        // Plugins load in-process: if one kills Voxat while loading, the marker survives the crash and
+        // the next launch skips that plugin instead of crashing again (see `crashedPlugins`).
+        PluginLoadGuard.begin(key)
+        defer { PluginLoadGuard.end(key) }
         let unit = try await AVAudioUnit.instantiate(with: desc, options: [])
         // Reject units that can't process mono, since connecting them would crash the engine.
         let mono = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
         try unit.auAudioUnit.inputBusses[0].setFormat(mono)
         try unit.auAudioUnit.outputBusses[0].setFormat(mono)
-        let key = ComponentKey.make(desc)
         if factoryStates[key] == nil { factoryStates[key] = PlistState.encode(unit.auAudioUnit.fullState) }
         return unit
     }
@@ -888,14 +895,36 @@ final class AppModel: ObservableObject {
 
     func slot(for effectID: UUID) -> EffectSlot? { effects.first { $0.id == effectID } }
 
-    enum EffectStatus { case ok, loading, missing, failed }
+    enum EffectStatus { case ok, loading, missing, failed, crashed }
 
     func status(of cfg: EffectConfig, in profileID: UUID) -> EffectStatus {
         if !availableEffects.contains(where: { ComponentKey.make($0.component.audioComponentDescription) == cfg.componentKey }) {
             return .missing
         }
+        if crashedPlugins.contains(cfg.componentKey) { return .crashed }
         guard isActive(profileID), slot(for: cfg.id) == nil else { return .ok }
         return chainLoading || switchingTo != nil ? .loading : .failed
+    }
+
+    /// Clears a plugin's crash mark and loads it into the active chain again.
+    func retryPlugin(_ key: String) {
+        crashedPlugins.remove(key)
+        PluginLoadGuard.forget(key)
+        guard let profile = activeProfile else { return }
+        Task {
+            for cfg in profile.effects where cfg.componentKey == key && slot(for: cfg.id) == nil {
+                guard let unit = try? await loadUnit(cfg.desc) else {
+                    statusMessage = "\(cfg.name) couldn't be loaded."
+                    continue
+                }
+                guard isActive(profile.id), let order = self.profile(profile.id)?.effects.map(\.id) else {
+                    returnToPool(unit); continue
+                }
+                effects.append(makeSlot(cfg, unit))
+                effects.sort { (order.firstIndex(of: $0.id) ?? 0) < (order.firstIndex(of: $1.id) ?? 0) }
+                chainChanged()
+            }
+        }
     }
 
     /// Swaps a broken (or any) effect for another, in the same place.
@@ -1031,7 +1060,7 @@ final class AppModel: ObservableObject {
                                     state: PlistState.encode(item["state"] as? [String: Any]))
             }
         }
-        if let clear = availableEffects.first(where: { $0.manufacturer.contains("Supertone") && $0.name.contains("Clear") }) {
+        if let clear = availableEffects.first(where: { ($0.manufacturer.contains("Supertone") || $0.name.contains("Antinode")) && $0.name.contains("Clear") }) {
             return [EffectConfig(desc: clear.component.audioComponentDescription, name: clear.name, maker: clear.manufacturer)]
         }
         // No Clear: the built-in DeepFilterNet noise removal.
@@ -1039,5 +1068,37 @@ final class AppModel: ObservableObject {
             return [EffectConfig(desc: NoiseRemoval.desc, name: NoiseRemoval.name, maker: NoiseRemoval.maker)]
         }
         return []
+    }
+}
+
+struct PluginCrashedError: Error {}
+
+/// Remembers which plugins were loading when Voxat last died. Persisted synchronously, since the
+/// crash can come right after `begin`.
+enum PluginLoadGuard {
+    private static let loadingKey = "pluginsLoading"
+    private static let crashedKey = "pluginsCrashed"
+
+    static func begin(_ key: String) { update(loadingKey) { $0.insert(key) } }
+    static func end(_ key: String) { update(loadingKey) { $0.remove(key) } }
+    static func forget(_ key: String) { update(crashedKey) { $0.remove(key) } }
+
+    /// At launch: anything still marked as loading crashed us. Moves it to the crashed list.
+    static func crashedAtLastRun() -> Set<String> {
+        let d = UserDefaults.standard
+        let stuck = Set(d.stringArray(forKey: loadingKey) ?? [])
+        let crashed = Set(d.stringArray(forKey: crashedKey) ?? []).union(stuck)
+        d.removeObject(forKey: loadingKey)
+        d.set(Array(crashed), forKey: crashedKey)
+        if !stuck.isEmpty { NSLog("Voxat: skipping plugins that crashed while loading: \(stuck)") }
+        return crashed
+    }
+
+    private static func update(_ defaultsKey: String, _ change: (inout Set<String>) -> Void) {
+        let d = UserDefaults.standard
+        var set = Set(d.stringArray(forKey: defaultsKey) ?? [])
+        change(&set)
+        d.set(Array(set), forKey: defaultsKey)
+        d.synchronize()
     }
 }
