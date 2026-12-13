@@ -147,6 +147,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
 struct OnboardingView: View {
     @ObservedObject var onboarding: OnboardingModel
+    @AppStorage(CrashReporting.enabledKey) private var crashReports = true
     let finish: () -> Void
 
     var body: some View {
@@ -206,6 +207,12 @@ struct OnboardingView: View {
             HStack {
                 Toggle("Open at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
                     .toggleStyle(.checkbox)
+                if CrashReporting.isAvailable {
+                    Toggle("Send crash reports", isOn: Binding(get: { crashReports }, set: { CrashReporting.isEnabled = $0 }))
+                        .toggleStyle(.checkbox)
+                        .help("Anonymous crash and hang reports. Never any audio.")
+                        .padding(.leading, 14)
+                }
                 Spacer()
                 if onboarding.current == nil {
                     Button("Done") { finish() }

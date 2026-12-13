@@ -43,6 +43,11 @@ jobs:
       # Sparkle EdDSA private key (generate_keys -x). Without it, no appcast is published and
       # installed apps won't see this release as an update.
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+      # Optional. Uploads debug symbols so Sentry crash reports are readable. Org/project are
+      # repository variables (Settings → Variables), the token a secret with project:write scope.
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+      SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -155,6 +160,13 @@ jobs:
           python3 scripts/make-appcast.py "$VERSION" "$BUILD" "$URL" "$SIG" build/changes.md build/appcast.xml
           xmllint --noout build/appcast.xml
           cat build/appcast.xml
+
+      - name: Upload debug symbols to Sentry
+        if: env.SENTRY_AUTH_TOKEN != ''
+        run: |
+          [ -n "$SENTRY_ORG" ] && [ -n "$SENTRY_PROJECT" ] || { echo "::error::Set the SENTRY_ORG and SENTRY_PROJECT repository variables"; exit 1; }
+          curl -sL https://sentry.io/get-cli/ | INSTALL_DIR="$RUNNER_TEMP" bash
+          "$RUNNER_TEMP/sentry-cli" debug-files upload --include-sources build/Voxat.app.dSYM
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

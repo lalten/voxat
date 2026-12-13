@@ -135,6 +135,19 @@ build-app.sh leaves the Sparkle keys out of Info.plist and all update UI hides. 
 (`generate_keys --account denoise -x file` to export). Background app → "gentle reminders": a found update shows as a
 menu-panel row, not a popup. build-app.sh copies Sparkle.framework into Contents/Frameworks and signs its helpers.
 
+## Crash reports (Sentry)
+
+`CrashReporting.swift`, sentry-cocoa via SwiftPM (statically linked). Project `abdelrahman-awad/voxat` (user's
+personal org, **not** the Sentry company orgs). DSN in `app/sentry-dsn` → Info.plist `SentryDSN` (empty file =
+off). Crashes + hangs + sessions only: no PII, screenshots, view hierarchy, tracing, hostname; the project has IP
+scrubbing on. Tags: `effects` (active chain), context `audio` (rates). User toggle `crashReportsEnabled`
+(General → Privacy, and the setup window). Local builds report as `environment: development`.
+build-app.sh writes `build/Voxat.app.dSYM` (Rust has line tables). The release workflow uploads it when the
+`SENTRY_AUTH_TOKEN` secret exists (org:ci token) with repo variables `SENTRY_ORG`/`SENTRY_PROJECT`.
+Test: `open build/Voxat.app --args -crashTest YES` (dev builds only) crashes after 3 s; relaunch sends it.
+Upload local symbols first: `SENTRY_ORG=abdelrahman-awad SENTRY_PROJECT=voxat sentry debug-files upload --include-sources build/Voxat.app.dSYM`.
+CLI: the new `sentry` CLI (npm `sentry`; brew refuses while the old Xcode 16 is installed).
+
 ## Rename history
 
 Formerly **Denoise** (bundle `local.denoise.app`, driver `DenoiseMic.driver`, device "Denoise Mic", `denoise://`).

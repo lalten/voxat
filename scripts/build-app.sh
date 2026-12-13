@@ -31,6 +31,13 @@ if [ -n "$SPARKLE_KEY" ]; then
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUAutomaticallyUpdate</key><true/>"
 fi
+# Sentry crash reports: DSN from $SENTRY_DSN or app/sentry-dsn. None → reporting is compiled in but off.
+SENTRY_DSN="${SENTRY_DSN:-$(tr -d '[:space:]' < "$ROOT/app/sentry-dsn" 2>/dev/null || true)}"
+SENTRY_PLIST=""
+[ -n "$SENTRY_DSN" ] && SENTRY_PLIST="  <key>SentryDSN</key><string>$SENTRY_DSN</string>"
+# Debug symbols for Sentry (uploaded by the release workflow): build/Voxat.app.dSYM.
+rm -rf "$ROOT/build/Voxat.app.dSYM"
+dsymutil "$BIN" -o "$ROOT/build/Voxat.app.dSYM" 2>/dev/null || echo "warning: no dSYM"
 # SwiftPM stamps the deployment target as the SDK version, which makes AppKit run the app in
 # compatibility mode (old visual design). Stamp the real SDK so it gets the current system look.
 SDK_VER="$(xcrun --show-sdk-version)"
@@ -58,6 +65,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
 $SPARKLE_PLIST
+$SENTRY_PLIST
   <key>CFBundleURLTypes</key>
   <array><dict>
     <key>CFBundleURLName</key><string>dev.awad.voxat</string>

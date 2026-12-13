@@ -485,6 +485,7 @@ struct GeneralPane: View {
 
             MicWarningsSection()
             UpdatesSection()
+            PrivacySection()
             AcknowledgementsSection()
         }
     }
@@ -1463,6 +1464,24 @@ struct AppIcon: View {
 }
 
 /// General → Alerts: the mic warning switch and ignored apps.
+struct PrivacySection: View {
+    @AppStorage(CrashReporting.enabledKey) private var crashReports = true
+
+    var body: some View {
+        if CrashReporting.isAvailable {
+            Section("Privacy") {
+                LabeledContent {
+                    Toggle("Send crash reports", isOn: Binding(get: { crashReports }, set: { CrashReporting.isEnabled = $0 }))
+                        .toggleStyle(.switch).labelsHidden()
+                } label: {
+                    RowLabel("Send crash reports",
+                             "If Voxat crashes or freezes, send an anonymous report so it gets fixed. Never includes audio.")
+                }
+            }
+        }
+    }
+}
+
 struct MicWarningsSection: View {
     @ObservedObject private var watcher = MicWatcher.shared
 

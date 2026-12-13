@@ -514,6 +514,8 @@ final class AppModel: ObservableObject {
     }
 
     func updateLatency() {
+        CrashReporting.setContext(effects: bypassAll ? [] : effects.filter { !$0.bypassed }.map(\.name),
+                                  inputRate: running ? pipeline.inputRate : 0, outputRate: running ? pipeline.outputRate : 0)
         for slot in effects where slot.unit.auAudioUnit.latency > 0 {
             latencyCache[slot.componentKey] = slot.unit.auAudioUnit.latency
         }

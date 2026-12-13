@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         LegacyMigration.run()
+        CrashReporting.start()
+        CrashReporting.scheduleTestCrashIfRequested()
         launchedAtLogin = Self.isLoginLaunch()
     }
 

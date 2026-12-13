@@ -11,6 +11,7 @@ let package = Package(
     platforms: [.macOS(.v15)],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
+        .package(url: "https://github.com/getsentry/sentry-cocoa", from: "8.0.0"),
     ],
     targets: [
         .target(
@@ -20,7 +21,8 @@ let package = Package(
         ),
         .executableTarget(
             name: "Voxat",
-            dependencies: [.product(name: "Sparkle", package: "Sparkle"), "CDeepFilter"],
+            dependencies: [.product(name: "Sparkle", package: "Sparkle"),
+                           .product(name: "Sentry", package: "sentry-cocoa"), "CDeepFilter"],
             path: "Sources/Voxat",
             swiftSettings: [.swiftLanguageMode(.v5), .unsafeFlags(["-Ounchecked"])],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]

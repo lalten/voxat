@@ -109,6 +109,7 @@ app → **Open**.
 - **[BlackHole](https://github.com/ExistentialAudio/BlackHole)** by Existential Audio is the base of the
   Voxat Mic driver (GPL-3.0).
 - **[Sparkle](https://sparkle-project.org)** handles updates (MIT).
+- **[Sentry](https://sentry.io)** reports crashes (MIT). Anonymous, never audio, and can be turned off in Settings.
 
 Full list, including every Rust crate: [THIRD_PARTY.md](THIRD_PARTY.md).
 
