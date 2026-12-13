@@ -1405,6 +1405,8 @@ struct DriverPane: View {
 
 struct MenuPanel: View {
     @EnvironmentObject var model: AppModel
+    static let maxVisibleProfiles = 5
+    static let profileRowHeight = 41.0
     @ObservedObject private var updates = Updates.shared
     @ObservedObject private var watcher = MicWatcher.shared
 
@@ -1486,8 +1488,21 @@ struct MenuPanel: View {
                 Text("Profile")
                     .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     .padding(.horizontal, 9).padding(.top, 4).padding(.bottom, 3)
-                ForEach(model.profiles) { p in
-                    ProfileMenuRow(profile: p)
+                if model.profiles.count > Self.maxVisibleProfiles {
+                    // Past ~5 profiles, scroll instead of growing the panel off the screen.
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                ForEach(model.profiles) { p in ProfileMenuRow(profile: p).id(p.id) }
+                            }
+                        }
+                        .frame(height: Self.profileRowHeight * (Double(Self.maxVisibleProfiles) + 0.5))
+                        .onAppear { proxy.scrollTo(model.activeProfileID, anchor: .center) }
+                    }
+                } else {
+                    ForEach(model.profiles) { p in
+                        ProfileMenuRow(profile: p)
+                    }
                 }
             }
             .padding(5)
