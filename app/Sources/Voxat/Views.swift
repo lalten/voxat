@@ -372,6 +372,31 @@ struct ProfileSidebarRow: View {
     }
 }
 
+/// Makes an effect card draggable (for reordering), only when there's something to reorder.
+struct CardDrag: ViewModifier {
+    let cfg: EffectConfig
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onDrag {
+                UIState.shared.draggingEffect = cfg.id
+                return NSItemProvider(object: cfg.id.uuidString as NSString)
+            } preview: {
+                HStack(spacing: 8) {
+                    SettingsIcon(symbol: BuiltIn.symbol(name: cfg.name, maker: cfg.maker), color: .teal, size: 22)
+                    Text(cfg.name).font(.callout.weight(.semibold))
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.regularMaterial))
+                .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+            }
+        } else {
+            content
+        }
+    }
+}
+
 /// The big profile icon: click to choose its symbol and color.
 struct ProfileIconButton: View {
     @EnvironmentObject var model: AppModel
@@ -715,7 +740,7 @@ struct ProfilePane: View {
                     Text("Signal Flow")
                 } footer: {
                     HStack {
-                        Text("Drag effects to reorder. Audio flows left to right.")
+                        Text(profile.effects.count > 1 ? "Drag effects to reorder. Audio flows left to right." : "Audio flows left to right.")
                         Spacer()
                         if let total = totalLatency(profile), total > 0.5 {
                             Text("≈ \(Int(total.rounded())) ms").monospacedDigit()
@@ -956,18 +981,7 @@ struct EffectCard: View {
         }
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: dropTarget.hovering)
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onDrag {
-            UIState.shared.draggingEffect = cfg.id
-            return NSItemProvider(object: cfg.id.uuidString as NSString)
-        } preview: {
-            HStack(spacing: 8) {
-                SettingsIcon(symbol: BuiltIn.symbol(name: cfg.name, maker: cfg.maker), color: .teal, size: 22)
-                Text(cfg.name).font(.callout.weight(.semibold))
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.regularMaterial))
-            .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
-        }
+        .modifier(CardDrag(cfg: cfg, enabled: count > 1))   // nothing to reorder with a single effect
         .dropDestination(for: String.self) { items, _ in
             UIState.shared.draggingEffect = nil
             guard let s = items.first, let id = UUID(uuidString: s) else { return false }
