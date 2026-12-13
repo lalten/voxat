@@ -46,7 +46,7 @@ pkill -x Voxat; open build/Voxat.app      # relaunch after every build
 | `Profiles.swift` | Codable `Profile`/`EffectConfig` (plugin state = binary-plist `fullState` blob). |
 | `Views.swift` | All SwiftUI: sidebar, panes, `SignalFlow` strip, `LiveWaveform`, `MenuPanel`. |
 | `VoxatApp.swift` | AppDelegate: `NSStatusItem` + popover, `NSSplitViewController` window, URL scheme. |
-| `MicWatcher.swift` | Warns (menu bar icon blinks → orange triangle, banner in the panel) when a Dock app records from a non-Voxat mic while Voxat is on, or from Voxat Mic while it's off. Core Audio process objects (macOS 14+), polled 1 Hz. Helpers map to their outer .app (Chrome's audio service → Chrome). |
+| `MicWatcher.swift` | Warns (menu bar icon blinks → orange triangle, banner in the panel) when a Dock app records from a non-Voxat mic while Voxat is on, or from Voxat Mic while it's off. Core Audio process objects (macOS 14+), polled 1 Hz. Helpers map to their outer .app by executable path (proc_pidpath; NSRunningApplication is nil for them): Dia's "Browser Helper (Aperitif)" → Dia. |
 | `DriverInstaller.swift` | Copies bundled driver via `osascript … with administrator privileges`. |
 | `AudioDevices.swift`, `RingBuffer.swift` | CoreAudio helpers; lock-free ring + `AtomicFloat`. |
 

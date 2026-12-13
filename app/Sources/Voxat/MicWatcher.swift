@@ -94,8 +94,9 @@ final class MicWatcher: ObservableObject {
     /// recording for a Meet tab) resolve to the outermost .app they live in. Only apps with a Dock
     /// presence count, so Siri, dictation, menu bar utilities and command-line tools return nil.
     private static func userApp(for pid: pid_t) -> (bundleID: String, name: String)? {
-        guard let running = NSRunningApplication(processIdentifier: pid),
-              let path = running.bundleURL?.path ?? running.executableURL?.path,
+        // Helpers aren't registered with LaunchServices (NSRunningApplication returns nil for, e.g.,
+        // Dia's "Browser Helper (Aperitif)" that records for a Meet tab), so go by executable path.
+        guard let path = executablePath(pid),
               let range = path.range(of: ".app/") ?? (path.hasSuffix(".app") ? path.range(of: ".app", options: .backwards) : nil)
         else { return nil }
         let appURL = URL(fileURLWithPath: String(path[..<range.lowerBound]) + ".app")
@@ -106,6 +107,12 @@ final class MicWatcher: ObservableObject {
             ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
             ?? appURL.deletingPathExtension().lastPathComponent
         return (id, name)
+    }
+
+    private static func executablePath(_ pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
     }
 
     // MARK: Core Audio helpers
