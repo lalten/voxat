@@ -23,6 +23,9 @@ def inline(text):
 parts, in_list = [], False
 for line in open(notes_file, encoding="utf-8").read().splitlines():
     line = line.rstrip()
+    # The release page collapses the changelog under highlights; Sparkle's window shows it all.
+    if re.fullmatch(r"\s*</?details>\s*|\s*<summary>.*</summary>\s*", line):
+        continue
     m = re.match(r"\s*[-*] (.*)", line)
     if m:
         if not in_list: parts.append("<ul>"); in_list = True

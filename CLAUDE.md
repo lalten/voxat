@@ -124,7 +124,12 @@ The user's bar is native macOS polish (System Settings style). Rex's Settings wi
 
 `.github/workflows/release.yml`, manual (`workflow_dispatch`): bump/explicit version → `scripts/build-app.sh`
 (`VERSION`, `BUILD_NUMBER` env; defaults: latest `v*` tag, commit count) → `scripts/make-dmg.sh` → tag + GitHub
-Release. `dry_run` = artifact only; use it to test workflow changes. Must run on a macOS 26+ runner (SDK stamp).
+Release. `dry_run` = artifact only; use it to test workflow changes.
+**Release notes**: `scripts/release-notes.sh` runs git-cliff (`cliff.toml`) on commits since the last tag. With
+`.github/highlights/<version>.md` (commit it before releasing) the notes are "### Highlights" + that file, then the
+changelog folded in `<details>`; without it, just "### Changelog". The same notes go to the Sparkle appcast (expanded),
+and after publishing the workflow commits the section to `CHANGELOG.md` (`docs:` commit by github-actions).
+Preview locally: `GIT_CLIFF=<git-cliff binary> scripts/release-notes.sh 0.2.0 /dev/stdout`. Must run on a macOS 26+ runner (SDK stamp).
 Signing is optional: with secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `NOTARY_API_KEY`, `NOTARY_KEY_ID`,
 `NOTARY_ISSUER_ID` the workflow Developer ID-signs and notarizes; without them it's ad-hoc. Builds always use the
 hardened runtime + `app/Voxat.entitlements` (audio-input, disable-library-validation for third-party AUs).
@@ -166,3 +171,6 @@ The local checkout may still live at `~/code/denoise`.
 
 Private: github.com/logaretm/voxat, branch `main`. Clone with `--recursive` (BlackHole submodule).
 Commits: **no `Co-Authored-By: Claude` trailer** or other AI attribution in commit messages.
+**Conventional commits**: `type(scope)?: summary`. They become the release notes, so write the summary for users.
+`feat` → New, `fix` → Fixed, `perf` → Faster; `ci`, `docs`, `chore`, `refactor`, `test`, `build`, `style` are left
+out of the notes (untyped commits are dropped too).

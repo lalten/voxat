@@ -175,14 +175,17 @@ jobs:
           spctl --assess --type open --context context:primary-signature -v "$DMG"
           echo "NOTARIZED=true" >> "$GITHUB_ENV"
 
+      # Conventional commits since the last tag (cliff.toml), plus .github/highlights/<version>.md if present.
       - name: Release notes
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          GIT_CLIFF_VERSION: 2.14.2
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="v$VERSION" \
-            -f target_commitish="$GITHUB_SHA" --jq .body > build/changes.md
+          curl -fsSL "https://github.com/orhun/git-cliff/releases/download/v$GIT_CLIFF_VERSION/git-cliff-$GIT_CLIFF_VERSION-aarch64-apple-darwin.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP"
+          export GIT_CLIFF="$RUNNER_TEMP/git-cliff-$GIT_CLIFF_VERSION/git-cliff"
+          scripts/release-notes.sh "$VERSION" build/changes.md build/changelog-section.md
           cat build/changes.md
 
       - name: Sparkle appcast
@@ -245,13 +248,29 @@ jobs:
           $first_launch
           3. Click **Install driver** in the app, then pick **Voxat Mic** as your microphone.
           NOTES
-          { cat notes-header.md; echo; cat build/changes.md; } > notes.md
+          { cat build/changes.md; echo; cat notes-header.md; } > notes.md
           assets=("$DMG")
           [ -f build/appcast.xml ] && assets+=(build/appcast.xml)
           gh release create "$tag" "${assets[@]}" \
             --title "Voxat $VERSION" \
             --notes-file notes.md \
             ${flags[@]+"${flags[@]}"}
+
+      # Record the release in CHANGELOG.md on main (a docs: commit, so it never shows up in notes).
+      - name: Update CHANGELOG.md
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          WT="$RUNNER_TEMP/changelog"
+          git worktree add --detach "$WT" origin/main
+          "$WT/scripts/release-notes.sh" --prepend build/changelog-section.md
+          cd "$WT"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -am "docs: changelog for v$VERSION"
+          git push origin HEAD:main
 
       - name: Remove signing keychain
         if: always() && env.MACOS_CERT_P12 != ''
