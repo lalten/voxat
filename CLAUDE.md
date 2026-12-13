@@ -129,7 +129,16 @@ Release. `dry_run` = artifact only; use it to test workflow changes.
 `.github/highlights/<version>.md` (commit it before releasing) the notes are "### Highlights" + that file, then the
 changelog folded in `<details>`; without it, just "### Changelog". The same notes go to the Sparkle appcast (expanded),
 and after publishing the workflow commits the section to `CHANGELOG.md` (`docs:` commit by github-actions).
-Preview locally: `GIT_CLIFF=<git-cliff binary> scripts/release-notes.sh 0.2.0 /dev/stdout`. Must run on a macOS 26+ runner (SDK stamp).
+Preview locally: `GIT_CLIFF=<git-cliff binary> scripts/release-notes.sh 0.2.0 /dev/stdout`.
+
+**Every time you're asked to release**, before triggering the workflow:
+1. Read the commits since the last tag (`git log $(git describe --tags --abbrev=0)..HEAD --oneline`) and preview the notes.
+2. Decide if the release has something worth highlighting: a new feature users would notice, a fix for a crash or
+   a problem someone hit, a visible change in behavior or UI. If so, write `.github/highlights/<version>.md`: 1–4
+   bullets, `- **Short name.** One sentence on what it means for the user.` Plain words, no commit-speak.
+   If it's only small fixes or maintenance, skip it (the notes are just the changelog).
+3. Show the user the highlights (or say there are none and why), then commit them as `docs: highlights for <version>`,
+   push, and trigger the release. Check misleading or untyped commit summaries before they ship. Must run on a macOS 26+ runner (SDK stamp).
 Signing is optional: with secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `NOTARY_API_KEY`, `NOTARY_KEY_ID`,
 `NOTARY_ISSUER_ID` the workflow Developer ID-signs and notarizes; without them it's ad-hoc. Builds always use the
 hardened runtime + `app/Voxat.entitlements` (audio-input, disable-library-validation for third-party AUs).
