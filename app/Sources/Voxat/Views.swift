@@ -743,7 +743,7 @@ struct ProfilePane: View {
                         Text(profile.effects.count > 1 ? "Drag effects to reorder. Audio flows left to right." : "Audio flows left to right.")
                         Spacer()
                         if let total = totalLatency(profile), total > 0.5 {
-                            LatencyButton(profile: profile, total: total)
+                            LatencyButton(profile: profile, total: total, live: model.isActive(profileID) && model.running)
                         }
                     }
                     .font(.callout)
@@ -760,10 +760,12 @@ struct ProfilePane: View {
         return active ? "Active · \(count)" : count
     }
 
+    /// End-to-end (what apps hear, same as the menu bar and General) when this profile is live;
+    /// otherwise just the effects, since there's no buffering to add.
     private func totalLatency(_ p: Profile) -> Double? {
-        let parts = p.effects.filter { !$0.bypassed }.compactMap { model.latencyMs(of: $0) }
+        if model.isActive(p.id), model.running { return model.latencyMs }
         guard !p.effects.isEmpty else { return nil }
-        return parts.reduce(0, +)
+        return p.effects.filter { !$0.bypassed }.compactMap { model.latencyMs(of: $0) }.reduce(0, +)
     }
 }
 
@@ -771,13 +773,14 @@ struct ProfilePane: View {
 struct LatencyButton: View {
     let profile: Profile
     let total: Double
+    let live: Bool
     @StateObject private var popover = PopoverState()
     @StateObject private var hover = HoverState()
 
     var body: some View {
         Button { popover.shown.toggle() } label: {
             HStack(spacing: 4) {
-                Text("≈ \(Int(total.rounded())) ms").monospacedDigit()
+                Text("\(live ? "Latency" : "Effects") ≈ \(Int(total.rounded())) ms").monospacedDigit()
                 Image(systemName: "info.circle").imageScale(.small)
             }
             .foregroundStyle(hover.hovering ? Color.primary : Color.secondary)
@@ -785,7 +788,7 @@ struct LatencyButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hover.hovering = $0 }
-        .help("Latency breakdown")
+        .help(live ? "What apps hear, end to end. Click for the breakdown." : "Latency the effects add. Click for the breakdown.")
         .popover(isPresented: $popover.shown, arrowEdge: .top) {
             LatencyBreakdown(profile: profile)
         }
@@ -818,7 +821,8 @@ struct LatencyBreakdown: View {
     var body: some View {
         let rows = rows
         let maxMs = max(1, rows.compactMap(\.ms).max() ?? 1)
-        let total = rows.compactMap(\.ms).reduce(0, +)
+        let live = model.isActive(profile.id) && model.running
+        let total = live ? model.latencyMs : rows.compactMap(\.ms).reduce(0, +)
         VStack(alignment: .leading, spacing: 10) {
             Text("Latency").font(.headline)
             ForEach(rows) { row in
@@ -843,7 +847,7 @@ struct LatencyBreakdown: View {
             }
             Divider()
             HStack {
-                Text(model.isActive(profile.id) && model.running ? "What apps hear" : "Effects total").fontWeight(.semibold)
+                Text(live ? "What apps hear" : "Effects total").fontWeight(.semibold)
                 Spacer()
                 Text("≈ \(Int(total.rounded())) ms").monospacedDigit().fontWeight(.semibold)
             }
@@ -1369,7 +1373,7 @@ struct DriverPane: View {
             }
 
             Section("Diagnostics") {
-                LabeledContent("Added latency", value: model.running ? "\(Int(model.latencyMs.rounded())) ms" : "—")
+                LabeledContent("Total latency", value: model.running ? "\(Int(model.latencyMs.rounded())) ms" : "—")
                 LabeledContent("Buffer", value: model.running ? String(format: "%.1f ms", meters.bufferMs) : "—")
                 LabeledContent("Clock drift correction", value: model.running ? String(format: "%+.0f ppm", meters.driftPPM) : "—")
                 LabeledContent("Dropouts", value: model.running ? "\(meters.underruns)" : "—")
