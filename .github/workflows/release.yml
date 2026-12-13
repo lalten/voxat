@@ -98,9 +98,11 @@ jobs:
           echo "rust=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
 
       # The DeepFilterNet library only changes with its sources: reuse it and skip cargo entirely.
-      - name: Cache DeepFilterNet library
+      # Restore here, save right after the build (below): rust-cache's post-job cleanup prunes
+      # dfn/target before a plain actions/cache post step would get to save the library.
+      - name: Restore DeepFilterNet library
         id: dfn-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: dfn/target/release/libvoxat_dfn.a
           key: dfn-lib-${{ runner.os }}-${{ steps.toolchain.outputs.rust }}-${{ steps.submodules.outputs.dfn }}-${{ hashFiles('dfn/Cargo.lock', 'dfn/Cargo.toml', 'dfn/src/**') }}
@@ -146,6 +148,13 @@ jobs:
           BUILD_NUMBER: ${{ steps.version.outputs.build }}
           DFN_PREBUILT: ${{ steps.dfn-cache.outputs.cache-hit == 'true' && '1' || '' }}
         run: scripts/build-app.sh
+
+      - name: Save DeepFilterNet library
+        if: steps.dfn-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: dfn/target/release/libvoxat_dfn.a
+          key: ${{ steps.dfn-cache.outputs.cache-primary-key }}
 
       - name: Make DMG
         id: dmg
