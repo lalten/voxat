@@ -105,7 +105,7 @@ struct TestAnalysis: Equatable {
 
 /// One recorded test: both takes, what produced them, and the diff.
 struct TestTake: Identifiable {
-    let id = UUID()
+    var id = UUID()
     let profileName: String
     let icon: String
     let color: ProfileColor
@@ -114,6 +114,61 @@ struct TestTake: Identifiable {
     let date: Date
     let buffers: (raw: AVAudioPCMBuffer, processed: AVAudioPCMBuffer)
     let analysis: TestAnalysis
+}
+
+/// Takes on disk: Application Support/Voxat/Takes/<id>/{original,processed}.wav + take.plist.
+enum TakeStore {
+    private struct Info: Codable {
+        let profileName: String, icon: String, color: ProfileColor, chain: String, date: Date
+    }
+
+    static func save(_ take: TestTake, in root: URL) {
+        let dir = root.appendingPathComponent(take.id.uuidString)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for (name, buf) in [("original", take.buffers.raw), ("processed", take.buffers.processed)] {
+                let file = try AVAudioFile(forWriting: dir.appendingPathComponent("\(name).wav"), settings: buf.format.settings)
+                try file.write(from: buf)
+            }
+            let info = Info(profileName: take.profileName, icon: take.icon, color: take.color, chain: take.chain, date: take.date)
+            try PropertyListEncoder().encode(info).write(to: dir.appendingPathComponent("take.plist"))
+        } catch {
+            NSLog("Voxat: couldn't save test take: \(error)")
+        }
+    }
+
+    /// Newest first, at most `limit`; older folders are deleted.
+    static func load(from root: URL, limit: Int) -> [TestTake] {
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        var takes: [TestTake] = []
+        for dir in dirs {
+            guard let id = UUID(uuidString: dir.lastPathComponent),
+                  let data = try? Data(contentsOf: dir.appendingPathComponent("take.plist")),
+                  let info = try? PropertyListDecoder().decode(Info.self, from: data),
+                  let raw = read(dir.appendingPathComponent("original.wav")),
+                  let processed = read(dir.appendingPathComponent("processed.wav")) else {
+                try? FileManager.default.removeItem(at: dir)   // incomplete or unreadable
+                continue
+            }
+            takes.append(TestTake(id: id, profileName: info.profileName, icon: info.icon, color: info.color,
+                                  chain: info.chain, date: info.date, buffers: (raw, processed),
+                                  analysis: TestAnalysis.analyze(raw: raw, processed: processed)))
+        }
+        takes.sort { $0.date > $1.date }
+        for old in takes.dropFirst(limit) { delete(old.id, in: root) }
+        return Array(takes.prefix(limit))
+    }
+
+    static func delete(_ id: UUID, in root: URL) {
+        try? FileManager.default.removeItem(at: root.appendingPathComponent(id.uuidString))
+    }
+
+    private static func read(_ url: URL) -> AVAudioPCMBuffer? {
+        guard let file = try? AVAudioFile(forReading: url),
+              let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buf)) != nil else { return nil }
+        return buf
+    }
 }
 
 extension TestAnalysis {

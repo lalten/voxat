@@ -1153,7 +1153,7 @@ struct TestPane: View {
                 } header: {
                     Text("Recent takes")
                 } footer: {
-                    Text("Record with different profiles to compare them. Takes are kept until Voxat quits.")
+                    Text("Record with different profiles to compare them. The last \(AppModel.maxTakes) are kept.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -1170,6 +1170,21 @@ struct TestPane: View {
 let coral = Color(red: 1.0, green: 0.42, blue: 0.38)
 
 struct TakeRow: View {
+    @EnvironmentObject var model: AppModel
+    let take: TestTake
+    let selected: Bool
+
+    var body: some View {
+        TakeButton(take: take, selected: selected)
+            .contextMenu {
+                Button("Show in Finder") { model.revealTake(take.id) }
+                Divider()
+                Button("Delete", role: .destructive) { model.deleteTake(take.id) }
+            }
+    }
+}
+
+private struct TakeButton: View {
     @EnvironmentObject var model: AppModel
     let take: TestTake
     let selected: Bool

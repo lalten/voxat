@@ -218,6 +218,7 @@ final class AppModel: ObservableObject {
         micUID = UserDefaults.standard.string(forKey: "micUID") ?? Self.systemDefaultUID
         refreshDevices()
         BuiltIn.register()
+        loadTakes()
         availableEffects = Self.scanEffects()
 
         let sys = AudioObjectID(kAudioObjectSystemObject)
@@ -346,7 +347,13 @@ final class AppModel: ObservableObject {
                                 date: Date(), buffers: aligned,
                                 analysis: TestAnalysis.analyze(raw: aligned.raw, processed: aligned.processed))
             testTakes.insert(take, at: 0)
-            if testTakes.count > Self.maxTakes { testTakes.removeLast(testTakes.count - Self.maxTakes) }
+            let dropped = testTakes.dropFirst(Self.maxTakes).map(\.id)
+            if !dropped.isEmpty { testTakes.removeLast(dropped.count) }
+            let root = Self.takesDir
+            Task.detached(priority: .utility) {
+                TakeStore.save(take, in: root)
+                for id in dropped { TakeStore.delete(id, in: root) }
+            }
             show(take)
             testListenProcessed = true
         }
@@ -354,6 +361,43 @@ final class AppModel: ObservableObject {
     }
 
     var hasTestRecording: Bool { testBuffers != nil }
+
+    static var takesDir: URL { supportDir.appendingPathComponent("Takes") }
+
+    /// Restores saved takes (at launch), without replacing any recorded meanwhile.
+    func loadTakes() {
+        let root = Self.takesDir, limit = Self.maxTakes
+        Task.detached(priority: .utility) {
+            let saved = TakeStore.load(from: root, limit: limit)
+            await MainActor.run {
+                let model = AppModel.shared
+                let known = Set(model.testTakes.map(\.id))
+                model.testTakes = Array((model.testTakes + saved.filter { !known.contains($0.id) })
+                    .sorted { $0.date > $1.date }.prefix(limit))
+                if model.selectedTakeID == nil, let first = model.testTakes.first, model.testState == .idle {
+                    model.show(first)
+                    model.testState = .ready
+                }
+            }
+        }
+    }
+
+    func revealTake(_ id: UUID) {
+        NSWorkspace.shared.activateFileViewerSelecting([Self.takesDir.appendingPathComponent(id.uuidString)])
+    }
+
+    func deleteTake(_ id: UUID) {
+        guard let i = testTakes.firstIndex(where: { $0.id == id }) else { return }
+        if selectedTakeID == id { stopPlayback() }
+        testTakes.remove(at: i)
+        let root = Self.takesDir
+        Task.detached(priority: .utility) { TakeStore.delete(id, in: root) }
+        if selectedTakeID == id {
+            if let next = testTakes.first { show(next); testState = .ready } else {
+                selectedTakeID = nil; testBuffers = nil; testAnalysis = nil; testState = .idle
+            }
+        }
+    }
 
     func selectTake(_ id: UUID) {
         guard let take = testTakes.first(where: { $0.id == id }), id != selectedTakeID else { return }

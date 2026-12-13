@@ -43,6 +43,7 @@ pkill -x Voxat; open build/Voxat.app      # relaunch after every build
 - Login launches stay in the menu bar (no window, mic closed). Simulate: `open build/Voxat.app --args -simulateLoginLaunch YES`.
 - A fresh build's first launch loads Clear slowly (macOS re-validates plugins); wait before toggling.
 - State on disk: `~/Library/Application Support/Voxat/profiles.plist` (binary; read with `plistlib`),
+  Test pane takes in `…/Voxat/Takes/<id>/` (`original.wav`, `processed.wav`, `take.plist`; last 5 kept, `TakeStore`),
   prefs in `defaults read dev.awad.voxat`.
 - Logs: `log show --last 2m --predicate 'process == "Voxat"'`.
 
