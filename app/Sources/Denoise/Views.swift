@@ -464,10 +464,7 @@ struct GeneralPane: View {
                 .toggleStyle(.switch)
             }
 
-            Section {
-                LabeledContent("Version", value: appVersion)
-                    .foregroundStyle(.secondary)
-            }
+            UpdatesSection()
         }
     }
 
@@ -957,6 +954,7 @@ struct DriverPane: View {
 
 struct MenuPanel: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject private var updates = Updates.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1028,6 +1026,12 @@ struct MenuPanel: View {
             Divider()
 
             VStack(spacing: 0) {
+                if let version = updates.pendingVersion {
+                    MenuRow(title: "Update to \(version)…", accent: true) { updates.checkForUpdates() }
+                } else if updates.isAvailable {
+                    MenuRow(title: "Check for Updates…") { updates.checkForUpdates() }
+                        .disabled(!updates.canCheck)
+                }
                 MenuRow(title: "Open Denoise…") { AppDelegate.shared?.showWindow() }
                 MenuRow(title: "Quit Denoise", shortcut: "⌘Q") { NSApp.terminate(nil) }
             }
@@ -1045,12 +1049,16 @@ final class HoverState: ObservableObject {
 struct MenuRow: View {
     let title: String
     var shortcut: String?
+    var accent = false
     let action: () -> Void
     @StateObject private var hover = HoverState()
 
     var body: some View {
         Button(action: action) {
             HStack {
+                if accent {
+                    Image(systemName: "arrow.down.circle.fill").foregroundStyle(mint)
+                }
                 Text(title)
                 Spacer()
                 if let shortcut { Text(shortcut).foregroundStyle(.secondary) }
@@ -1109,3 +1117,35 @@ let appVersion: String = {
     let build = info["CFBundleVersion"] as? String ?? "?"
     return "\(version) (\(build))"
 }()
+
+/// General → Updates: Sparkle settings, version, and "Check Now".
+struct UpdatesSection: View {
+    @ObservedObject private var updates = Updates.shared
+
+    var body: some View {
+        Section("Updates") {
+            if updates.isAvailable {
+                Toggle(isOn: Binding(get: { updates.automaticallyChecks },
+                                     set: { updates.automaticallyChecks = $0 })) {
+                    RowLabel("Check for updates automatically", "Looks for new releases on GitHub once a day.")
+                }
+                .toggleStyle(.switch)
+                Toggle(isOn: Binding(get: { updates.automaticallyDownloads },
+                                     set: { updates.automaticallyDownloads = $0 })) {
+                    RowLabel("Download updates in the background", "Installs the next time Denoise quits.")
+                }
+                .toggleStyle(.switch)
+                .disabled(!updates.automaticallyChecks)
+            }
+            HStack {
+                RowLabel("Version \(appVersion)",
+                         updates.pendingVersion.map { "Version \($0) is available." })
+                Spacer()
+                if updates.isAvailable {
+                    Button(updates.pendingVersion == nil ? "Check Now" : "Update…") { updates.checkForUpdates() }
+                        .disabled(!updates.canCheck)
+                }
+            }
+        }
+    }
+}

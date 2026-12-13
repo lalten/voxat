@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppDelegate.shared = self
+            Updates.shared.start()
             setUpStatusItem()
             showWindow()
         }

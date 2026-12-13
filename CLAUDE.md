@@ -93,6 +93,14 @@ Signing is optional: with secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `NOTA
 hardened runtime + `app/Denoise.entitlements` (audio-input, disable-library-validation for third-party AUs).
 Verified: Clear loads and processes under the hardened runtime with just those two entitlements.
 
+**Auto-updates: Sparkle 2** (SwiftPM dep; `Updates.swift`). Feed = `releases/latest/download/appcast.xml`
+(newest non-prerelease). The release workflow signs the DMG with secret `SPARKLE_PRIVATE_KEY` and uploads a one-item
+`appcast.xml` (`scripts/make-appcast.py`). Public key lives in `app/sparkle-public-key`; if that file is empty,
+build-app.sh leaves the Sparkle keys out of Info.plist and all update UI hides. Updates compare `CFBundleVersion`
+(= commit count), so it must keep increasing. Private key backup: login keychain, account `denoise`
+(`generate_keys --account denoise -x file` to export). Background app → "gentle reminders": a found update shows as a
+menu-panel row, not a popup. build-app.sh copies Sparkle.framework into Contents/Frameworks and signs its helpers.
+
 ## Repo
 
 Private: github.com/logaretm/denoise, branch `main`. Clone with `--recursive` (BlackHole submodule).

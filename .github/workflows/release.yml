@@ -40,6 +40,9 @@ jobs:
       NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}            # base64 of the App Store Connect .p8
       NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
       NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+      # Sparkle EdDSA private key (generate_keys -x). Without it, no appcast is published and
+      # installed apps won't see this release as an update.
+      SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -124,11 +127,42 @@ jobs:
           spctl --assess --type open --context context:primary-signature -v "$DMG"
           echo "NOTARIZED=true" >> "$GITHUB_ENV"
 
+      - name: Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="v$VERSION" \
+            -f target_commitish="$GITHUB_SHA" --jq .body > build/changes.md
+          cat build/changes.md
+
+      - name: Sparkle appcast
+        if: env.SPARKLE_PRIVATE_KEY != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+          DMG: ${{ steps.dmg.outputs.path }}
+        run: |
+          set -euo pipefail
+          [ -s app/sparkle-public-key ] || { echo "::error::SPARKLE_PRIVATE_KEY is set but app/sparkle-public-key is empty"; exit 1; }
+          grep -q SUPublicEDKey build/Denoise.app/Contents/Info.plist
+          KEY="$RUNNER_TEMP/sparkle.key"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$KEY"
+          SIG="$(app/.build/artifacts/sparkle/Sparkle/bin/sign_update --ed-key-file "$KEY" "$DMG")"
+          rm "$KEY"
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$(basename "$DMG")"
+          python3 scripts/make-appcast.py "$VERSION" "$BUILD" "$URL" "$SIG" build/changes.md build/appcast.xml
+          xmllint --noout build/appcast.xml
+          cat build/appcast.xml
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: Denoise-${{ steps.version.outputs.version }}
-          path: ${{ steps.dmg.outputs.path }}
+          path: |
+            ${{ steps.dmg.outputs.path }}
+            build/appcast.xml
           if-no-files-found: error
 
       - name: Tag and publish release
@@ -156,10 +190,12 @@ jobs:
           $first_launch
           3. Click **Install driver** in the app, then pick **Denoise Mic** as your microphone.
           NOTES
-          gh release create "$tag" "$DMG" \
+          { cat notes-header.md; echo; cat build/changes.md; } > notes.md
+          assets=("$DMG")
+          [ -f build/appcast.xml ] && assets+=(build/appcast.xml)
+          gh release create "$tag" "${assets[@]}" \
             --title "Denoise $VERSION" \
-            --notes-file notes-header.md \
-            --generate-notes \
+            --notes-file notes.md \
             ${flags[@]+"${flags[@]}"}
 
       - name: Remove signing keychain

@@ -48,7 +48,12 @@ Tick **dry_run** to only build the DMG as a workflow artifact.
 
 Locally: `VERSION=1.2.3 scripts/build-app.sh && scripts/make-dmg.sh` → `build/Denoise-1.2.3.dmg`.
 
-Builds are ad-hoc signed, not notarized: on first launch, right-click the app → **Open**.
+Installed apps update themselves with [Sparkle](https://sparkle-project.org): each release
+publishes a signed `appcast.xml`, and the app checks the latest release daily (General →
+Updates, or **Check for Updates…** in the menu bar). Pre-releases aren't offered as updates.
+
+Until a Developer ID is set up, builds are ad-hoc signed: on first launch, right-click the
+app → **Open**.
 
 ## Layout
 

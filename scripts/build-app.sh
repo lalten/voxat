@@ -14,8 +14,21 @@ swift build -c release --arch arm64
 BIN="$(swift build -c release --arch arm64 --show-bin-path)/Denoise"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Denoise"
+ditto "$(dirname "$BIN")/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+
+# Sparkle updates: feed is the latest GitHub release's appcast.xml; updates must be signed with the
+# EdDSA key whose public half is in app/sparkle-public-key. No key file → updates are disabled.
+FEED_URL="https://github.com/logaretm/denoise/releases/latest/download/appcast.xml"
+SPARKLE_KEY="$(tr -d '[:space:]' < "$ROOT/app/sparkle-public-key" 2>/dev/null || true)"
+SPARKLE_PLIST=""
+if [ -n "$SPARKLE_KEY" ]; then
+  SPARKLE_PLIST="  <key>SUFeedURL</key><string>$FEED_URL</string>
+  <key>SUPublicEDKey</key><string>$SPARKLE_KEY</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUAutomaticallyUpdate</key><true/>"
+fi
 # SwiftPM stamps the deployment target as the SDK version, which makes AppKit run the app in
 # compatibility mode (old visual design). Stamp the real SDK so it gets the current system look.
 SDK_VER="$(xcrun --show-sdk-version)"
@@ -36,6 +49,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
+$SPARKLE_PLIST
   <key>CFBundleURLTypes</key>
   <array><dict>
     <key>CFBundleURLName</key><string>local.denoise.app</string>
@@ -62,6 +76,13 @@ SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 SIGN_FLAGS=(--force --options runtime --sign "$SIGN_IDENTITY")
 [ "$SIGN_IDENTITY" != "-" ] && SIGN_FLAGS+=(--timestamp)
 codesign "${SIGN_FLAGS[@]}" "$APP/Contents/Resources/DenoiseMic.driver"
+# Sparkle: sign its helpers inside-out (as Sparkle's docs describe for non-sandboxed apps).
+SPK="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+codesign "${SIGN_FLAGS[@]}" "$SPK/XPCServices/Installer.xpc"
+codesign "${SIGN_FLAGS[@]}" --preserve-metadata=entitlements "$SPK/XPCServices/Downloader.xpc"
+codesign "${SIGN_FLAGS[@]}" "$SPK/Autoupdate"
+codesign "${SIGN_FLAGS[@]}" "$SPK/Updater.app"
+codesign "${SIGN_FLAGS[@]}" "$APP/Contents/Frameworks/Sparkle.framework"
 codesign "${SIGN_FLAGS[@]}" --entitlements "$ROOT/app/Denoise.entitlements" "$APP"
 codesign --verify --strict --deep "$APP"
 echo "Built $APP"
