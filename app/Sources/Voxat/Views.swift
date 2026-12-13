@@ -743,7 +743,7 @@ struct ProfilePane: View {
                         Text(profile.effects.count > 1 ? "Drag effects to reorder. Audio flows left to right." : "Audio flows left to right.")
                         Spacer()
                         if let total = totalLatency(profile), total > 0.5 {
-                            Text("≈ \(Int(total.rounded())) ms").monospacedDigit()
+                            LatencyButton(profile: profile, total: total)
                         }
                     }
                     .font(.callout)
@@ -764,6 +764,94 @@ struct ProfilePane: View {
         let parts = p.effects.filter { !$0.bypassed }.compactMap { model.latencyMs(of: $0) }
         guard !p.effects.isEmpty else { return nil }
         return parts.reduce(0, +)
+    }
+}
+
+/// The chain's total latency; click for what each plugin adds.
+struct LatencyButton: View {
+    let profile: Profile
+    let total: Double
+    @StateObject private var popover = PopoverState()
+    @StateObject private var hover = HoverState()
+
+    var body: some View {
+        Button { popover.shown.toggle() } label: {
+            HStack(spacing: 4) {
+                Text("≈ \(Int(total.rounded())) ms").monospacedDigit()
+                Image(systemName: "info.circle").imageScale(.small)
+            }
+            .foregroundStyle(hover.hovering ? Color.primary : Color.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover.hovering = $0 }
+        .help("Latency breakdown")
+        .popover(isPresented: $popover.shown, arrowEdge: .top) {
+            LatencyBreakdown(profile: profile)
+        }
+    }
+}
+
+struct LatencyBreakdown: View {
+    @EnvironmentObject var model: AppModel
+    let profile: Profile
+
+    private struct Row: Identifiable {
+        let id = UUID()
+        let symbol: String, color: Color, name: String, ms: Double?, note: String?
+    }
+
+    private var rows: [Row] {
+        var rows = profile.effects.map { cfg in
+            let ms = model.latencyMs(of: cfg)
+            return Row(symbol: BuiltIn.symbol(name: cfg.name, maker: cfg.maker), color: cfg.bypassed ? .gray : .teal,
+                       name: cfg.name, ms: cfg.bypassed ? nil : ms,
+                       note: cfg.bypassed ? "Bypassed" : ms == nil ? "Unknown" : nil)
+        }
+        if model.isActive(profile.id), model.running {
+            rows.append(Row(symbol: "arrow.left.arrow.right", color: mint, name: "Voxat buffering",
+                            ms: model.pipeline.bufferLatency * 1000, note: nil))
+        }
+        return rows
+    }
+
+    var body: some View {
+        let rows = rows
+        let maxMs = max(1, rows.compactMap(\.ms).max() ?? 1)
+        let total = rows.compactMap(\.ms).reduce(0, +)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Latency").font(.headline)
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        SettingsIcon(symbol: row.symbol, color: row.color, size: 18)
+                        Text(row.name).lineLimit(1)
+                        Spacer(minLength: 12)
+                        if let note = row.note {
+                            Text(note).foregroundStyle(.tertiary)
+                        } else if let ms = row.ms {
+                            Text(ms < 0.5 ? "< 1 ms" : "\(Int(ms.rounded())) ms").monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                    GeometryReader { g in
+                        Capsule().fill(row.ms.map { $0 == maxMs && rows.count > 1 ? Color.orange : mint } ?? .clear)
+                            .frame(width: max(row.ms.map { _ in 3 } ?? 0, g.size.width * CGFloat((row.ms ?? 0) / maxMs)))
+                    }
+                    .frame(height: 3)
+                    .padding(.leading, 26)
+                }
+            }
+            Divider()
+            HStack {
+                Text(model.isActive(profile.id) && model.running ? "What apps hear" : "Effects total").fontWeight(.semibold)
+                Spacer()
+                Text("≈ \(Int(total.rounded())) ms").monospacedDigit().fontWeight(.semibold)
+            }
+            Text("Under ~150 ms feels natural on calls. Over ~250 ms people start talking over each other.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(width: 300)
     }
 }
 
