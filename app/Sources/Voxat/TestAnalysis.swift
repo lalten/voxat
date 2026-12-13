@@ -102,3 +102,24 @@ struct TestAnalysis: Equatable {
                             hasSpeech: speechLevel > -50 && loud > quiet * 4)   // voice ≥ 6 dB over the quietest stretches
     }
 }
+
+/// One recorded test: both takes, what produced them, and the diff.
+struct TestTake: Identifiable {
+    let id = UUID()
+    let profileName: String
+    let icon: String
+    let color: ProfileColor
+    /// The effects that were on, e.g. "Clear → AUNBandEQ".
+    let chain: String
+    let date: Date
+    let buffers: (raw: AVAudioPCMBuffer, processed: AVAudioPCMBuffer)
+    let analysis: TestAnalysis
+}
+
+extension TestAnalysis {
+    static func format(_ change: Double?, removedText: String) -> String {
+        guard let change else { return removedText }
+        let rounded = Int(change.rounded())
+        return rounded == 0 ? "±0 dB" : String(format: "%+d dB", rounded).replacingOccurrences(of: "-", with: "−")
+    }
+}

@@ -41,7 +41,7 @@ Drag to reorder, open each plugin's own UI, toggle effects live, and watch each 
 
 ### Profiles for every situation
 
-"Calls", "Streaming", "Podcast": each its own chain. Switch from the menu bar or a hotkey;
+"Calls", "Streaming", "Podcast": each its own chain, icon and color. Switch from the menu bar or a hotkey;
 the new chain warms up in the background and crossfades in, with no gap or click.
 
 ### Built-in effects

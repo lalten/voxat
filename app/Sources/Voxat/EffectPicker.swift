@@ -6,6 +6,8 @@ struct EffectPicker: View {
     @EnvironmentObject var model: AppModel
     let profileID: UUID
     let position: Int
+    /// When set, the chosen effect replaces this one instead of being inserted.
+    var replacing: UUID? = nil
     let dismiss: () -> Void
     @StateObject private var search = PickerState()
 
@@ -52,7 +54,7 @@ struct EffectPicker: View {
                                 }
                                 row(e, selected: i == search.selected)
                                     .id(i)
-                                    .onTapGesture { model.addEffect(e, to: profileID, at: position); dismiss() }
+                                    .onTapGesture { pick(e) }
                                     .onHover { if $0 { search.selected = i } }
                             }
                         }
@@ -68,7 +70,11 @@ struct EffectPicker: View {
 
     private func add(_ items: [EffectInfo]) {
         guard items.indices.contains(search.selected) else { return }
-        model.addEffect(items[search.selected], to: profileID, at: position)
+        pick(items[search.selected])
+    }
+
+    private func pick(_ e: EffectInfo) {
+        if let replacing { model.replaceEffect(replacing, in: profileID, with: e) } else { model.addEffect(e, to: profileID, at: position) }
         dismiss()
     }
 

@@ -39,6 +39,7 @@ pkill -x Voxat; open build/Voxat.app      # relaunch after every build
   Force it: `open build/Voxat.app --args -showOnboarding YES`, or `voxat://setup` / Driver pane → Show Setup Guide.
   Steps poll real state (mic auth, driverState, output level, MicWatcher users / default input), so they tick live.
   Mic auth for ad-hoc dev builds is per-signature, so it may read "not granted" briefly after a rebuild.
+- Light/dark check without touching the system: `open build/Voxat.app --args -forceAppearance light` (or `dark`).
 - Login launches stay in the menu bar (no window, mic closed). Simulate: `open build/Voxat.app --args -simulateLoginLaunch YES`.
 - A fresh build's first launch loads Clear slowly (macOS re-validates plugins); wait before toggling.
 - State on disk: `~/Library/Application Support/Voxat/profiles.plist` (binary; read with `plistlib`),

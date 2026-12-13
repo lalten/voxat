@@ -56,6 +56,8 @@ enum SidebarItem: Hashable {
 
 final class UIState: ObservableObject {
     static let shared = UIState()
+    /// The effect card being dragged (set when a drag starts), to show where it will land.
+    var draggingEffect: UUID?
     @Published var selection: SidebarItem? = SidebarItem(storageKey: UserDefaults.standard.string(forKey: "pane") ?? "") ?? .pane(.general) {
         didSet { UserDefaults.standard.set(selection?.storageKey, forKey: "pane") }
     }
@@ -238,7 +240,19 @@ struct MetersStack: View {
     }
 }
 
-let mint = Color(red: 0.36, green: 0.95, blue: 0.80)
+/// Live/processed audio. A deeper shade in light mode: the bright one washes out on white.
+let mint = Color(nsColor: NSColor(name: "VoxatMint") { ap in
+    ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        ? NSColor(red: 0.36, green: 0.95, blue: 0.80, alpha: 1)
+        : NSColor(red: 0.12, green: 0.74, blue: 0.58, alpha: 1)
+})
+
+/// The raw mic in waveforms: faint grey, a bit stronger on light backgrounds.
+let rawWave = Color(nsColor: NSColor(name: "VoxatRawWave") { ap in
+    ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        ? NSColor.white.withAlphaComponent(0.13)
+        : NSColor.black.withAlphaComponent(0.2)
+})
 
 /// Scrolling mirrored level bars: raw mic (grey) behind the processed output (mint).
 struct LiveWaveform: View {
@@ -256,7 +270,7 @@ struct LiveWaveform: View {
                 let hin = max(1.5, CGFloat(meters.inHistory[i]) * size.height * 0.92)
                 let hout = max(1.5, CGFloat(meters.outHistory[i]) * size.height * 0.92)
                 ctx.fill(Path(roundedRect: CGRect(x: x, y: mid - hin / 2, width: barW, height: hin), cornerRadius: barW / 2),
-                         with: .color(.primary.opacity(0.13)))
+                         with: .color(rawWave))
                 ctx.fill(Path(roundedRect: CGRect(x: x, y: mid - hout / 2, width: barW, height: hout), cornerRadius: barW / 2),
                          with: .color(mint.opacity(active ? 0.95 : 0.3)))
             }
@@ -353,7 +367,65 @@ struct ProfileSidebarRow: View {
                 }
             }
         } icon: {
-            SettingsIcon(symbol: profile.isDefault ? "star.fill" : "slider.horizontal.3", color: profile.color.color)
+            SettingsIcon(symbol: profile.icon, color: profile.color.color)
+        }
+    }
+}
+
+/// The big profile icon: click to choose its symbol and color.
+struct ProfileIconButton: View {
+    @EnvironmentObject var model: AppModel
+    let profile: Profile
+    @StateObject private var popover = PopoverState()
+    @StateObject private var hover = HoverState()
+
+    var body: some View {
+        Button { popover.shown.toggle() } label: {
+            SettingsIcon(symbol: profile.icon, color: profile.color.color, size: 44)
+                .overlay(alignment: .bottomTrailing) {
+                    if hover.hovering {
+                        Image(systemName: "pencil.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.white, Color.accentColor)
+                            .offset(x: 4, y: 4)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .onHover { hover.hovering = $0 }
+        .help("Change icon and color")
+        .popover(isPresented: $popover.shown, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: 6), count: 6), spacing: 6) {
+                    ForEach(Profile.symbols, id: \.self) { sym in
+                        let selected = profile.icon == sym
+                        Button { model.setSymbol(profile.id, sym) } label: {
+                            Image(systemName: sym)
+                                .font(.system(size: 14, weight: .medium))
+                                .frame(width: 32, height: 32)
+                                .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.8))
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(selected ? AnyShapeStyle(profile.color.color.gradient) : AnyShapeStyle(Color.primary.opacity(0.06))))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Divider()
+                HStack(spacing: 8) {
+                    ForEach(ProfileColor.allCases) { c in
+                        Button { model.setColor(profile.id, c) } label: {
+                            Circle().fill(c.color.gradient)
+                                .frame(width: 20, height: 20)
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(profile.color == c ? 0.9 : 0), lineWidth: 2).padding(-3))
+                                .padding(3)
+                        }
+                        .buttonStyle(.plain)
+                        .help(c.title)
+                    }
+                }
+            }
+            .padding(14)
         }
     }
 }
@@ -588,8 +660,7 @@ struct ProfilePane: View {
             Form {
                 Section {
                     HStack(spacing: 14) {
-                        SettingsIcon(symbol: profile.isDefault ? "star.fill" : "slider.horizontal.3",
-                                     color: profile.color.color, size: 44)
+                        ProfileIconButton(profile: profile)
                         VStack(alignment: .leading, spacing: 3) {
                             TextField("Profile name", text: Binding(get: { profile.name },
                                                                     set: { model.renameProfile(profileID, $0) }))
@@ -794,27 +865,56 @@ struct EffectCard: View {
     let index: Int
     let count: Int
     @StateObject private var dropTarget = HoverState()
+    @StateObject private var replace = PopoverState()
 
     var body: some View {
         let active = model.isActive(profileID)
+        let status = model.status(of: cfg, in: profileID)
+        let broken = status == .missing || status == .failed
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
-                SettingsIcon(symbol: BuiltIn.symbol(name: cfg.name, maker: cfg.maker), color: cfg.bypassed ? .gray : .teal, size: 28)
+                SettingsIcon(symbol: broken ? "exclamationmark.triangle.fill" : BuiltIn.symbol(name: cfg.name, maker: cfg.maker),
+                             color: broken ? .red : cfg.bypassed ? .gray : .teal, size: 28)
                 Spacer()
-                Toggle("", isOn: Binding(get: { !cfg.bypassed }, set: { model.setBypass(cfg.id, in: profileID, !$0) }))
-                    .toggleStyle(.switch).labelsHidden().controlSize(.mini)
-                    .help(cfg.bypassed ? "Enable" : "Bypass")
+                if !broken {
+                    Toggle("", isOn: Binding(get: { !cfg.bypassed }, set: { model.setBypass(cfg.id, in: profileID, !$0) }))
+                        .toggleStyle(.switch).labelsHidden().controlSize(.mini)
+                        .help(cfg.bypassed ? "Enable" : "Bypass")
+                }
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(cfg.name).font(.body.weight(.semibold)).lineLimit(1)
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
+                switch status {
+                case .loading:
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.mini)
+                        Text("Loading…")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                case .missing:
+                    Text("Not installed").font(.caption.weight(.medium)).foregroundStyle(.red)
+                        .help("\(cfg.maker) \(cfg.name) isn't installed on this Mac. Replace it or remove it.")
+                case .failed:
+                    Text("Couldn’t load").font(.caption.weight(.medium)).foregroundStyle(.red)
+                        .help("\(cfg.name) failed to load. Replace it or remove it.")
+                case .ok:
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
+                }
             }
-            CardMeter(index: active ? index : nil)
+            CardMeter(index: active && status == .ok ? index : nil)
             HStack(spacing: 6) {
-                Button("Edit") { model.editEffect(cfg.id) }
-                    .controlSize(.small)
-                    .disabled(!active || model.slot(for: cfg.id) == nil)
-                    .help(active ? "Open \(cfg.name)" : "Use this profile to edit plugin settings")
+                if broken {
+                    Button("Replace…") { replace.shown = true }
+                        .controlSize(.small)
+                        .popover(isPresented: $replace.shown, arrowEdge: .bottom) {
+                            EffectPicker(profileID: profileID, position: index, replacing: cfg.id) { replace.shown = false }
+                        }
+                } else {
+                    Button("Edit") { model.editEffect(cfg.id) }
+                        .controlSize(.small)
+                        .disabled(!active || model.slot(for: cfg.id) == nil)
+                        .help(active ? "Open \(cfg.name)" : "Use this profile to edit plugin settings")
+                }
                 Spacer()
                 Menu {
                     Button("Move Left") { model.moveEffect(cfg.id, by: -1, in: profileID) }.disabled(index == 0)
@@ -841,21 +941,48 @@ struct EffectCard: View {
                 .strokeBorder(dropTarget.hovering ? Color.accentColor : Color.primary.opacity(0.09),
                               lineWidth: dropTarget.hovering ? 2 : 0.5)
         )
-        .opacity(cfg.bypassed ? 0.6 : 1)
+        .opacity(cfg.bypassed && !broken ? 0.6 : 1)
+        .scaleEffect(dropTarget.hovering ? 0.96 : 1)
+        // Where the dragged card will land: an accent bar in the gap before or after this one.
+        .overlay(alignment: landsAfter ? .trailing : .leading) {
+            if dropTarget.hovering {
+                Capsule().fill(Color.accentColor)
+                    .frame(width: 4)
+                    .padding(.vertical, 8)
+                    .offset(x: landsAfter ? 14 : -14)
+                    .shadow(color: Color.accentColor.opacity(0.6), radius: 4)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: dropTarget.hovering)
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .draggable(cfg.id.uuidString) {
-            Text(cfg.name)
-                .font(.callout.weight(.semibold))
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.regularMaterial))
+        .onDrag {
+            UIState.shared.draggingEffect = cfg.id
+            return NSItemProvider(object: cfg.id.uuidString as NSString)
+        } preview: {
+            HStack(spacing: 8) {
+                SettingsIcon(symbol: BuiltIn.symbol(name: cfg.name, maker: cfg.maker), color: .teal, size: 22)
+                Text(cfg.name).font(.callout.weight(.semibold))
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.regularMaterial))
+            .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         }
         .dropDestination(for: String.self) { items, _ in
+            UIState.shared.draggingEffect = nil
             guard let s = items.first, let id = UUID(uuidString: s) else { return false }
             withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
                 model.moveEffect(id, onto: cfg.id, in: profileID)
             }
             return true
         } isTargeted: { dropTarget.hovering = $0 }
+    }
+
+    /// A card dragged from the left lands after this one (moveEffect inserts at this index).
+    private var landsAfter: Bool {
+        guard let dragged = UIState.shared.draggingEffect,
+              let from = model.profile(profileID)?.effects.firstIndex(where: { $0.id == dragged }) else { return false }
+        return from < index
     }
 
     private var detail: String {
@@ -909,6 +1036,19 @@ struct TestPane: View {
                 }
             }
 
+            if model.testTakes.count > 1, model.testState != .recording {
+                Section {
+                    ForEach(model.testTakes) { take in
+                        TakeRow(take: take, selected: take.id == model.selectedTakeID)
+                    }
+                } header: {
+                    Text("Recent takes")
+                } footer: {
+                    Text("Record with different profiles to compare them. Takes are kept until Voxat quits.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
             if !model.enabled {
                 Section {
                     Text("Turn Voxat on to record a sample.").foregroundStyle(.secondary)
@@ -919,6 +1059,40 @@ struct TestPane: View {
 }
 
 let coral = Color(red: 1.0, green: 0.42, blue: 0.38)
+
+struct TakeRow: View {
+    @EnvironmentObject var model: AppModel
+    let take: TestTake
+    let selected: Bool
+
+    var body: some View {
+        Button { model.selectTake(take.id) } label: {
+            HStack(spacing: 10) {
+                SettingsIcon(symbol: take.icon, color: take.color.color, size: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(take.profileName).fontWeight(selected ? .semibold : .regular)
+                    Text("\(take.chain.isEmpty ? "No effects" : take.chain) · \(take.date.formatted(date: .omitted, time: .shortened))")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                if take.analysis.hasSpeech {
+                    Text("Background \(TestAnalysis.format(take.analysis.backgroundChange, removedText: "removed"))")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("Voice \(TestAnalysis.format(take.analysis.voiceChange, removedText: "muted"))")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                } else {
+                    Text("No speech").font(.caption).foregroundStyle(.tertiary)
+                }
+                Image(systemName: "checkmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.accentColor)
+                    .opacity(selected ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
 
 /// The audio diff: original and processed on one timeline. Mint is what reaches apps;
 /// coral is the original showing through where it was removed.
@@ -980,13 +1154,7 @@ struct AudioDiffCard: View {
     }
 
     private func stat(_ title: String, _ change: Double?, removedText: String) -> some View {
-        let text: String
-        if let change {
-            let rounded = Int(change.rounded())
-            text = rounded == 0 ? "±0 dB" : String(format: "%+d dB", rounded).replacingOccurrences(of: "-", with: "−")
-        } else {
-            text = removedText
-        }
+        let text = TestAnalysis.format(change, removedText: removedText)
         return HStack(spacing: 4) {
             Text(title).foregroundStyle(.secondary)
             Text(text).fontWeight(.semibold).monospacedDigit()
@@ -1286,7 +1454,7 @@ struct ProfileMenuRow: View {
             model.activateProfile(profile.id)
         } label: {
             HStack(spacing: 9) {
-                SettingsIcon(symbol: profile.isDefault ? "star.fill" : "slider.horizontal.3", color: profile.color.color, size: 20)
+                SettingsIcon(symbol: profile.icon, color: profile.color.color, size: 20)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(profile.name).lineLimit(1)
                     Text(profile.effects.isEmpty ? "No effects" : profile.effects.map(\.name).joined(separator: " → "))

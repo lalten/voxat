@@ -56,6 +56,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var profiles: [Profile] = []
     @Published private(set) var activeProfileID = UUID()
     @Published private(set) var switchingTo: UUID?
+    /// The active chain's plugins are loading at launch.
+    @Published private(set) var chainLoading = false
 
     /// Loaded plugin instances not used by the active chain, kept warm for instant profile switches.
     private var unitPool: [String: [PooledUnit]] = [:]
@@ -76,6 +78,10 @@ final class AppModel: ObservableObject {
     /// Playback position, 0...1.
     @Published private(set) var testPlayhead = 0.0
     @Published private(set) var testAnalysis: TestAnalysis?
+    /// Recent takes (newest first), so different chains can be compared. Kept in memory only.
+    @Published private(set) var testTakes: [TestTake] = []
+    @Published private(set) var selectedTakeID: UUID?
+    static let maxTakes = 5
     static let testSeconds = 10.0
     private var testBuffers: (raw: AVAudioPCMBuffer, processed: AVAudioPCMBuffer)?
     private var playerEngine: AVAudioEngine?
@@ -333,15 +339,37 @@ final class AppModel: ObservableObject {
     private func finishTest() {
         if let bufs = pipeline.takeTestRecording() {
             let aligned = TestAnalysis.align(raw: bufs.raw, processed: bufs.processed)
-            testBuffers = aligned
-            testAnalysis = TestAnalysis.analyze(raw: aligned.raw, processed: aligned.processed)
-            testPlayhead = 0
+            let p = activeProfile
+            let take = TestTake(profileName: p?.name ?? "Profile", icon: p?.icon ?? "slider.horizontal.3",
+                                color: p?.color ?? .teal,
+                                chain: bypassAll ? "Bypassed" : effects.filter { !$0.bypassed }.map(\.name).joined(separator: " → "),
+                                date: Date(), buffers: aligned,
+                                analysis: TestAnalysis.analyze(raw: aligned.raw, processed: aligned.processed))
+            testTakes.insert(take, at: 0)
+            if testTakes.count > Self.maxTakes { testTakes.removeLast(testTakes.count - Self.maxTakes) }
+            show(take)
             testListenProcessed = true
         }
         testState = testBuffers == nil ? .idle : .ready
     }
 
     var hasTestRecording: Bool { testBuffers != nil }
+
+    func selectTake(_ id: UUID) {
+        guard let take = testTakes.first(where: { $0.id == id }), id != selectedTakeID else { return }
+        let wasPlaying = testState == .playing
+        stopPlayback()
+        show(take)
+        testState = .ready
+        if wasPlaying { playTest(from: 0) }
+    }
+
+    private func show(_ take: TestTake) {
+        selectedTakeID = take.id
+        testBuffers = take.buffers
+        testAnalysis = take.analysis
+        testPlayhead = 0
+    }
 
     /// Plays both takes in sync from `fraction` (or the current playhead); you hear one of them.
     func playTest(from fraction: Double? = nil) {
@@ -721,6 +749,12 @@ final class AppModel: ObservableObject {
         save(sync: false)
     }
 
+    func setSymbol(_ id: UUID, _ symbol: String) {
+        guard let i = index(of: id) else { return }
+        profiles[i].symbol = symbol
+        save(sync: false)
+    }
+
     func setColor(_ id: UUID, _ color: ProfileColor) {
         guard let i = index(of: id) else { return }
         profiles[i].color = color
@@ -809,6 +843,23 @@ final class AppModel: ObservableObject {
     }
 
     func slot(for effectID: UUID) -> EffectSlot? { effects.first { $0.id == effectID } }
+
+    enum EffectStatus { case ok, loading, missing, failed }
+
+    func status(of cfg: EffectConfig, in profileID: UUID) -> EffectStatus {
+        if !availableEffects.contains(where: { ComponentKey.make($0.component.audioComponentDescription) == cfg.componentKey }) {
+            return .missing
+        }
+        guard isActive(profileID), slot(for: cfg.id) == nil else { return .ok }
+        return chainLoading || switchingTo != nil ? .loading : .failed
+    }
+
+    /// Swaps a broken (or any) effect for another, in the same place.
+    func replaceEffect(_ effectID: UUID, in profileID: UUID, with info: EffectInfo) {
+        guard let i = index(of: profileID), let k = profiles[i].effects.firstIndex(where: { $0.id == effectID }) else { return }
+        removeEffect(effectID, from: profileID)
+        addEffect(info, to: profileID, at: k)
+    }
 
     func latencyMs(of cfg: EffectConfig) -> Double? {
         if let slot = slot(for: cfg.id) { return slot.latencyMs }
@@ -909,6 +960,8 @@ final class AppModel: ObservableObject {
         if profile(activeProfileID) == nil { activeProfileID = profiles.first(where: \.isDefault)!.id }
 
         var slots: [EffectSlot] = []
+        chainLoading = true
+        defer { chainLoading = false }
         for cfg in activeProfile?.effects ?? [] {
             if let unit = try? await loadUnit(cfg.desc) {
                 slots.append(makeSlot(cfg, unit))

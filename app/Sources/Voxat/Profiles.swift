@@ -68,6 +68,17 @@ struct Profile: Codable, Identifiable, Hashable {
     var color: ProfileColor = .teal
     var isDefault = false
     var effects: [EffectConfig] = []
+    /// SF Symbol chosen by the user; nil = star (default profile) or sliders.
+    var symbol: String?
+
+    var icon: String { symbol ?? (isDefault ? "star.fill" : "slider.horizontal.3") }
+
+    static let symbols = [
+        "star.fill", "slider.horizontal.3", "phone.fill", "video.fill", "person.2.fill", "briefcase.fill",
+        "mic.fill", "headphones", "music.note", "guitars.fill", "gamecontroller.fill", "tv.fill",
+        "dot.radiowaves.left.and.right", "waveform", "house.fill", "cup.and.saucer.fill", "moon.fill", "bolt.fill",
+        "leaf.fill", "book.fill", "graduationcap.fill", "airplane", "car.fill", "sparkles",
+    ]
 
     /// A copy with fresh identities, for "Duplicate".
     func duplicated() -> Profile {

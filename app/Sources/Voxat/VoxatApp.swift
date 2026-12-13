@@ -68,6 +68,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppDelegate.shared = self
+            // Dev: `-forceAppearance light|dark` to check both looks without changing the system setting.
+            switch UserDefaults.standard.string(forKey: "forceAppearance") {
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+            default: break
+            }
             Updates.shared.start()
             setUpStatusItem()
             MicWatcher.shared.start()
