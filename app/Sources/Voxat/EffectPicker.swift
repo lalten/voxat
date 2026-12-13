@@ -76,7 +76,7 @@ struct EffectPicker: View {
         let builtIn = e.manufacturer == NoiseRemoval.maker
         return HStack(spacing: 10) {
             SettingsIcon(symbol: builtIn ? "waveform.badge.minus" : "waveform",
-                         color: builtIn ? mint : .teal, size: 24)
+                         color: builtIn ? mint : .teal, size: 12)
             Text(e.name).lineLimit(1)
             Spacer(minLength: 4)
             if builtIn {

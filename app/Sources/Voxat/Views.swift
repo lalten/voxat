@@ -651,10 +651,10 @@ struct SignalFlow: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
                 FlowEndpoint(title: "Microphone", symbol: "mic.fill", color: .gray)
-                FlowConnector(profileID: profile.id, insertAt: 0, emphasize: profile.effects.isEmpty)
+                FlowConnector(profileID: profile.id, insertAt: 0, emphasize: profile.effects.isEmpty, toEndpoint: profile.effects.isEmpty)
                 ForEach(Array(profile.effects.enumerated()), id: \.element.id) { index, cfg in
                     EffectCard(profileID: profile.id, cfg: cfg, index: index, count: profile.effects.count)
-                    FlowConnector(profileID: profile.id, insertAt: index + 1, emphasize: false)
+                    FlowConnector(profileID: profile.id, insertAt: index + 1, emphasize: false, toEndpoint: index == profile.effects.count - 1)
                 }
                 FlowEndpoint(title: "Voxat Mic", symbol: "waveform", color: mint)
             }
@@ -684,23 +684,37 @@ struct FlowEndpoint: View {
     }
 }
 
+/// A 1.5 pt line ending in a solid arrowhead at the right edge.
+struct FlowArrow: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let head: CGFloat = 7, mid = r.midY
+        p.addRect(CGRect(x: r.minX, y: mid - 0.75, width: r.width - head + 1, height: 1.5))
+        p.move(to: CGPoint(x: r.maxX - head, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: mid))
+        p.addLine(to: CGPoint(x: r.maxX - head, y: r.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
 /// The line between two nodes, with a + to insert an effect there.
 struct FlowConnector: View {
     @EnvironmentObject var model: AppModel
     let profileID: UUID
     let insertAt: Int
     let emphasize: Bool
+    var toEndpoint = false
     @StateObject private var hover = HoverState()
 
     var body: some View {
         ZStack {
-            Rectangle()
-                .fill(LinearGradient(colors: [.primary.opacity(0.22), .primary.opacity(0.45)], startPoint: .leading, endPoint: .trailing))
-                .frame(height: 2)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .heavy))
-                .foregroundStyle(.primary.opacity(0.6))
-                .offset(x: emphasize ? 64 : 20)
+            FlowArrow()
+                .fill(Color.primary.opacity(0.4))
+                .frame(height: 8)
+                // Endpoint circles (46) sit centered in 76-wide columns: reach across the 15 pt gap so the arrow touches them.
+                .padding(.leading, insertAt == 0 ? -15 : 0)
+                .padding(.trailing, toEndpoint ? -15 : 0)
             // The circle is drawn here, not in the menu label: borderless menus drop label backgrounds.
             ZStack {
                 Circle().fill(.background)    // hides the line behind it
@@ -722,7 +736,7 @@ struct FlowConnector: View {
                 Text("Add an effect").font(.caption).foregroundStyle(.secondary).offset(x: -10, y: 22)
             }
         }
-        .frame(width: emphasize ? 140 : 48, height: 46)
+        .frame(width: emphasize ? 140 : 64, height: 46)
         .padding(.bottom, 22)   // align with endpoint circles, above their labels
         .contentShape(Rectangle())
         .onHover { hover.hovering = $0 }
