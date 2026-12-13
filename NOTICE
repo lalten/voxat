@@ -7,3 +7,9 @@ GNU General Public License v3.0. The driver binary (VoxatMic.driver, also
 bundled inside Voxat.app) is therefore distributed under GPL-3.0; see
 vendor/BlackHole/LICENSE. The MIT license above covers the rest of this
 repository.
+
+The built-in Noise Removal effect is DeepFilterNet (vendor/DeepFilterNet,
+https://github.com/Rikorose/DeepFilterNet) by Hendrik Schröter et al.,
+dual licensed MIT / Apache-2.0, together with its Rust dependencies (MIT,
+Apache-2.0 or similar permissive licenses). Full credits and the list of
+crates: THIRD_PARTY.md (also bundled in Voxat.app/Contents/Resources/Licenses).

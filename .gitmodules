@@ -1,3 +1,6 @@
 [submodule "vendor/BlackHole"]
 	path = vendor/BlackHole
 	url = https://github.com/ExistentialAudio/BlackHole.git
+[submodule "vendor/DeepFilterNet"]
+	path = vendor/DeepFilterNet
+	url = https://github.com/Rikorose/DeepFilterNet.git

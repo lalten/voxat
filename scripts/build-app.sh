@@ -9,6 +9,8 @@ VERSION="${VERSION:-0.0.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)}"
 echo "Building Voxat $VERSION ($BUILD_NUMBER)"
 "$ROOT/scripts/build-driver.sh"
+# DeepFilterNet (Rust) → dfn/target/release/libvoxat_dfn.a, linked into the app.
+( cd "$ROOT/dfn" && MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --release --locked --quiet )
 cd "$ROOT/app"
 swift build -c release --arch arm64
 BIN="$(swift build -c release --arch arm64 --show-bin-path)/Voxat"
@@ -34,6 +36,12 @@ fi
 SDK_VER="$(xcrun --show-sdk-version)"
 vtool -set-build-version macos 15.0 "$SDK_VER" -replace -output "$APP/Contents/MacOS/Voxat" "$APP/Contents/MacOS/Voxat"
 cp -R "$ROOT/build/VoxatMic.driver" "$APP/Contents/Resources/"
+# Built-in noise removal: the DeepFilterNet3 model, plus its licenses.
+cp "$ROOT/vendor/DeepFilterNet/models/DeepFilterNet3_onnx.tar.gz" "$APP/Contents/Resources/"
+mkdir -p "$APP/Contents/Resources/Licenses"
+cp "$ROOT/vendor/DeepFilterNet/LICENSE-MIT" "$APP/Contents/Resources/Licenses/DeepFilterNet-LICENSE-MIT.txt"
+cp "$ROOT/vendor/DeepFilterNet/LICENSE-APACHE" "$APP/Contents/Resources/Licenses/DeepFilterNet-LICENSE-APACHE.txt"
+cp "$ROOT/THIRD_PARTY.md" "$APP/Contents/Resources/Licenses/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

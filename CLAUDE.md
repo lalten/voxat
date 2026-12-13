@@ -52,6 +52,7 @@ pkill -x Voxat; open build/Voxat.app      # relaunch after every build
 | `VoxatApp.swift` | AppDelegate: `NSStatusItem` + popover, `NSSplitViewController` window, URL scheme. |
 | `StatusGlyph.swift` | The menu bar mark (AppKit only): flat = off, faded wave = starting, wave = ready, mint flowing wave = live (an app listens to Voxat Mic; height follows output level), jagged = bypass, orange corner badge = problem. Preview all states: `swiftc -parse-as-library app/Sources/Voxat/StatusGlyph.swift tools/render-status-icons.swift -o /tmp/ri && /tmp/ri /tmp/icons.png`. |
 | `MicWatcher.swift` | Publishes every app recording (merged per app) and its mic; drives the icon, the panel's "In use" list, and the status card. Warns (menu bar icon blinks → orange triangle, banner in the panel) when a Dock app records from a non-Voxat mic while Voxat is on, or from Voxat Mic while it's off. Core Audio process objects (macOS 14+), polled 1 Hz. Helpers map to their outer .app by executable path (proc_pidpath; NSRunningApplication is nil for them): Dia's "Browser Helper (Aperitif)" → Dia. |
+| `NoiseRemoval.swift` | Built-in "Voxat: Noise Removal" = DeepFilterNet3, registered in-process with `AUAudioUnit.registerSubclass` (shows in the picker, uses the normal chain/pool/editor). Model needs 48 kHz: `SincResampler` converts when the mic isn't. Hop 480 → FIFOs; latency = prefill + 30 ms model. Strength param → `df_set_atten_lim` (100% = unlimited). Outputs exact zeros in noise-only frames (like Clear). |
 | `DriverInstaller.swift` | Copies bundled driver via `osascript … with administrator privileges`. |
 | `AudioDevices.swift`, `RingBuffer.swift` | CoreAudio helpers; lock-free ring + `AtomicFloat`. |
 
@@ -81,6 +82,16 @@ Key facts:
   test recording. Closes 3 s after demand ends. Wake-up from idle to first audio ≈ 0.11 s. So macOS only shows
   Voxat as recording while an app actually uses Voxat Mic. To test idle: hide the app (`NSRunningApplication.hide()`).
 - Restarts trigger on mic sample-rate change (AirPods switching profile), device loss, and default-input change.
+
+## DeepFilterNet
+
+Submodule `vendor/DeepFilterNet` pinned at v0.5.6 (don't edit it). `dfn/` is our wrapper crate (staticlib, `capi`
+feature) with its own `Cargo.lock`: upstream's lock with `time` bumped (the old one doesn't build on new Rust).
+`build-app.sh` runs cargo first (Rust toolchain required; GitHub macOS runners have it), bundles
+`DeepFilterNet3_onnx.tar.gz` + licenses into Resources. Header: `app/Sources/CDeepFilter/include/df.h`.
+**Credits are required and must stay**: README Credits, NOTICE, THIRD_PARTY.md (regenerate with
+`scripts/third-party.py` after changing `dfn/Cargo.lock`), and the editor window's "Powered by DeepFilterNet" line.
+Measured: ~2.5% of a core, 0.25 ms per 10 ms hop, 79 ms to load.
 
 ## Supertone Clear
 

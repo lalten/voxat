@@ -16,6 +16,11 @@ real mic ─► Voxat.app (profile's effect chain) ─► hidden "Voxat Mic Feed
 
 ## Features
 
+- **Built-in noise removal**, no plugins needed: the *Noise Removal* effect is
+  [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet), an open-source speech
+  enhancement model by Hendrik Schröter et al. It removes fans, keyboards, traffic and room
+  noise at full 48 kHz quality, adds ~40 ms of latency and uses ~2.5% of a core. A Strength
+  slider keeps some room sound if you want it. It's the default when Supertone Clear isn't installed.
 - **Mic only when needed**: Voxat opens your microphone only while an app is using Voxat
   Mic (or Voxat's own window is showing), so macOS doesn't show it as recording all day.
   Waking up takes about 0.1 s.
@@ -81,6 +86,8 @@ app → **Open**.
 | `design/render-icon.swift` | Draws the app icon (rendered at build time) |
 | `scripts/` | Build/install scripts |
 | `vendor/BlackHole` | Driver source (submodule), built with custom device names |
+| `app/Sources/Voxat/NoiseRemoval.swift` | Built-in Noise Removal: DeepFilterNet as an in-process Audio Unit (+ resampler for non-48 kHz mics) |
+| `dfn/`, `vendor/DeepFilterNet` | Rust wrapper crate that builds DeepFilterNet (submodule) into a static library |
 
 ## Notes
 
@@ -92,7 +99,18 @@ app → **Open**.
 - `build-app.sh` stamps the real SDK version on the binary. SwiftPM otherwise records the
   deployment target, which makes macOS run the app with the old visual style.
 
+## Credits
+
+- **[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet)** by Hendrik Schröter, Tobias Rosenkranz,
+  Alberto N. Escalante-B. and Andreas Maier powers the built-in noise removal (MIT / Apache-2.0).
+  It runs on Sonos' [tract](https://github.com/sonos/tract) inference engine.
+- **[BlackHole](https://github.com/ExistentialAudio/BlackHole)** by Existential Audio is the base of the
+  Voxat Mic driver (GPL-3.0).
+- **[Sparkle](https://sparkle-project.org)** handles updates (MIT).
+
+Full list, including every Rust crate: [THIRD_PARTY.md](THIRD_PARTY.md).
+
 ## License
 
 MIT for the app and scripts; see [LICENSE](LICENSE) and [NOTICE](NOTICE). The bundled audio driver is built from
-[BlackHole](https://github.com/ExistentialAudio/BlackHole) and is GPL-3.0.
+[BlackHole](https://github.com/ExistentialAudio/BlackHole) and is GPL-3.0. DeepFilterNet is MIT / Apache-2.0.

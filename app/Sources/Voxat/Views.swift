@@ -263,7 +263,11 @@ struct SidebarView: View {
     @ObservedObject var ui = UIState.shared
 
     var body: some View {
-        List(selection: $ui.selection) {
+        List(selection: Binding(get: { ui.selection }, set: { item in
+            ui.selection = item
+            // Viewing a profile = using it, so the waveform always shows the profile on screen.
+            if case .profile(let id)? = item { model.activateProfile(id) }
+        })) {
             SidebarStatus()
                 .padding(.vertical, 6)
                 .selectionDisabled()
@@ -481,6 +485,7 @@ struct GeneralPane: View {
 
             MicWarningsSection()
             UpdatesSection()
+            AcknowledgementsSection()
         }
     }
 
@@ -571,10 +576,6 @@ struct ProfilePane: View {
                                 .labelStyle(.titleAndIcon)
                                 .foregroundStyle(.green)
                                 .font(.callout.weight(.medium))
-                        } else {
-                            Button("Use Profile") { model.activateProfile(profileID) }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(model.switchingTo != nil)
                         }
                         Menu {
                             ProfileActions(profileID: profileID)
@@ -588,20 +589,12 @@ struct ProfilePane: View {
                     .padding(.vertical, 4)
 
                     VStack(spacing: 10) {
+                        // Selecting a profile activates it; while it's switching (a moment), the
+                        // waveform dims instead of showing the previous profile.
                         LiveWaveform(active: model.running && !model.bypassAll && active)
                             .frame(height: 84)
-                            .overlay {
-                                if !active {
-                                    VStack(spacing: 8) {
-                                        Text("Showing “\(model.activeProfile?.name ?? "")”, the active profile.")
-                                            .font(.callout).foregroundStyle(.secondary)
-                                        Button("Use \(profile.name) to Hear It") { model.activateProfile(profileID) }
-                                            .disabled(model.switchingTo != nil)
-                                    }
-                                    .padding(.horizontal, 14).padding(.vertical, 10)
-                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.regularMaterial))
-                                }
-                            }
+                            .opacity(active ? 1 : 0.35)
+                            .animation(.easeOut(duration: 0.2), value: active)
                         HStack {
                             WaveformLegend()
                             Spacer()
@@ -621,8 +614,7 @@ struct ProfilePane: View {
                     Text("Signal Flow")
                 } footer: {
                     HStack {
-                        Text(active ? "Drag effects to reorder. Audio flows left to right."
-                                    : "Use this profile to open plugin windows. You can still rearrange it.")
+                        Text("Drag effects to reorder. Audio flows left to right.")
                         Spacer()
                         if let total = totalLatency(profile), total > 0.5 {
                             Text("≈ \(Int(total.rounded())) ms").monospacedDigit()
@@ -739,7 +731,8 @@ struct AddEffectMenu<Label: View>: View {
 
     var body: some View {
         let groups = Dictionary(grouping: model.availableEffects, by: \.manufacturer)
-        let makers = groups.keys.sorted { ($0 == "Apple" ? 1 : 0, $0) < ($1 == "Apple" ? 1 : 0, $1) }
+        let rank = { (m: String) in m == NoiseRemoval.maker ? 0 : m == "Apple" ? 2 : 1 }
+        let makers = groups.keys.sorted { (rank($0), $0) < (rank($1), $1) }
         Menu {
             ForEach(makers, id: \.self) { maker in
                 Section(maker) {
@@ -1275,6 +1268,45 @@ let appVersion: String = {
 }()
 
 /// General → Updates: Sparkle settings, version, and "Check Now".
+struct AcknowledgementsSection: View {
+    private struct Credit: Identifiable {
+        let name: String, detail: String, url: String
+        var id: String { name }
+    }
+    private let credits = [
+        Credit(name: "DeepFilterNet", detail: "Noise Removal · Hendrik Schröter et al. · MIT/Apache-2.0",
+               url: "https://github.com/Rikorose/DeepFilterNet"),
+        Credit(name: "BlackHole", detail: "Voxat Mic driver · Existential Audio · GPL-3.0",
+               url: "https://github.com/ExistentialAudio/BlackHole"),
+        Credit(name: "Sparkle", detail: "Updates · MIT", url: "https://sparkle-project.org"),
+    ]
+
+    var body: some View {
+        Section {
+            ForEach(credits) { c in
+                LabeledContent {
+                    Link(destination: URL(string: c.url)!) { Image(systemName: "arrow.up.forward.square") }
+                        .buttonStyle(.borderless)
+                        .help(c.url)
+                } label: {
+                    RowLabel(c.name, c.detail)
+                }
+            }
+            LabeledContent {
+                Button("Show Licenses") {
+                    if let dir = Bundle.main.resourceURL?.appendingPathComponent("Licenses") {
+                        NSWorkspace.shared.open(dir)
+                    }
+                }
+            } label: {
+                RowLabel("Licenses", "Full credits, including every library built into the noise removal.")
+            }
+        } header: {
+            Text("Acknowledgements")
+        }
+    }
+}
+
 struct UpdatesSection: View {
     @ObservedObject private var updates = Updates.shared
 

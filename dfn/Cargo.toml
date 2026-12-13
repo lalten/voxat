@@ -1,0 +1,19 @@
+[package]
+name = "voxat_dfn"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Static library wrapping DeepFilterNet's C API for Voxat."
+
+[lib]
+crate-type = ["staticlib"]
+path = "src/lib.rs"
+
+[dependencies]
+deep_filter = { path = "../vendor/DeepFilterNet/libDF", default-features = false, features = ["capi"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

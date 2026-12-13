@@ -182,6 +182,7 @@ final class AppModel: ObservableObject {
     private init() {
         micUID = UserDefaults.standard.string(forKey: "micUID") ?? Self.systemDefaultUID
         refreshDevices()
+        NoiseRemoval.register()
         availableEffects = Self.scanEffects()
 
         let sys = AudioObjectID(kAudioObjectSystemObject)
@@ -203,6 +204,9 @@ final class AppModel: ObservableObject {
                 _ = await AVCaptureDevice.requestAccess(for: .audio)
             }
             profilesLoaded = true
+        if case .profile(let id)? = UIState.shared.selection, id != activeProfileID {
+            UIState.shared.selection = .profile(activeProfileID)
+        }
             starting = false
             watchVoxatMic()
             reconcile()
@@ -477,7 +481,12 @@ final class AppModel: ObservableObject {
                                              componentManufacturer: 0, componentFlags: 0, componentFlagsMask: 0)
         return AVAudioUnitComponentManager.shared().components(matching: desc)
             .map(EffectInfo.init)
-            .sorted { ($0.manufacturer == "Apple" ? 1 : 0, $0.manufacturer, $0.name) < ($1.manufacturer == "Apple" ? 1 : 0, $1.manufacturer, $1.name) }
+            .sorted { (rank($0), $0.manufacturer, $0.name) < (rank($1), $1.manufacturer, $1.name) }
+    }
+
+    /// Voxat's built-in effect first, Apple's last.
+    private static func rank(_ e: EffectInfo) -> Int {
+        e.manufacturer == NoiseRemoval.maker ? 0 : e.manufacturer == "Apple" ? 2 : 1
     }
 
     /// Loads a brand-new plugin instance and records its defaults.
@@ -559,8 +568,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The profile to switch to once the current switch finishes (rapid clicks: the last one wins).
+    private var queuedProfileID: UUID?
+
     func activateProfile(_ id: UUID) {
-        guard id != activeProfileID, switchingTo == nil, let target = profile(id) else { return }
+        if switchingTo != nil { queuedProfileID = id; return }
+        guard id != activeProfileID, let target = profile(id) else { return }
         switchingTo = id
         syncActiveProfile()
         closePluginWindows()
@@ -599,11 +612,17 @@ final class AppModel: ObservableObject {
         effects = slots
         activeProfileID = id
         UserDefaults.standard.set(id.uuidString, forKey: "activeProfileID")
+        // A profile page in the window always shows the active profile (e.g. after a menu bar switch).
+        if case .profile? = UIState.shared.selection, queuedProfileID == nil { UIState.shared.selection = .profile(id) }
         if needsRestart && running { restart() }
         old.forEach { returnToPool($0.unit) }   // only after the old engine let go of them
         updateLatency()
         switchingTo = nil
         save()
+        if let next = queuedProfileID {
+            queuedProfileID = nil
+            activateProfile(next)
+        }
     }
 
     @discardableResult
@@ -865,6 +884,10 @@ final class AppModel: ObservableObject {
         }
         if let clear = availableEffects.first(where: { $0.manufacturer.contains("Supertone") && $0.name.contains("Clear") }) {
             return [EffectConfig(desc: clear.component.audioComponentDescription, name: clear.name, maker: clear.manufacturer)]
+        }
+        // No Clear: the built-in DeepFilterNet noise removal.
+        if availableEffects.contains(where: { ComponentKey.make($0.component.audioComponentDescription) == NoiseRemoval.key }) {
+            return [EffectConfig(desc: NoiseRemoval.desc, name: NoiseRemoval.name, maker: NoiseRemoval.maker)]
         }
         return []
     }
