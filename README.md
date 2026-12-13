@@ -1,119 +1,156 @@
+<div align="center">
+
+<img src="docs/images/icon.png" width="128" alt="Voxat icon">
+
 # Voxat
 
 **Your plugins, on your mic, in every app.**
 
-Voxat is a plugin rack for your microphone on macOS. It runs your real mic through a chain
-of the Audio Unit effects you already own (Supertone Clear, an EQ, a compressor, anything)
-and exposes the result as the **Voxat Mic** input device for Zoom, Meet, Discord, OBS, and
-everything else. Use it for noise removal, a broadcast voice, or both, with profiles to
-switch between them.
+A plugin rack for your Mac's microphone. Built-in noise removal, your own Audio Units,
+and one virtual mic, **Voxat Mic**, that works in Zoom, Meet, Discord, OBS and everything else.
 
-*Voxat* is "vox" with the Arabic plural ending *-āt*: voices.
+[![macOS 15+](https://img.shields.io/badge/macOS-15%2B-111?logo=apple&logoColor=white)](#install)
+[![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-native-111)](#install)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3ddc97)](LICENSE)
+
+<sub><i>Voxat</i>: "vox" with the Arabic plural ending <i>-āt</i>. Voices.</sub>
+
+<br>
+
+<img src="docs/images/general.png" width="860" alt="Voxat main window: live waveform of the raw mic in grey and what apps hear in mint">
+
+</div>
+
+## Why
+
+Krisp-style noise removal without the subscription, plus the plugins you already own,
+chained the way you want, on every call.
 
 ```
-real mic ─► Voxat.app (profile's effect chain) ─► hidden "Voxat Mic Feed" ─► "Voxat Mic" ─► your apps
+mic ─► Voxat (noise removal → EQ → compressor → …) ─► Voxat Mic ─► your apps
 ```
 
 ## Features
 
-- **Built-in noise removal**, no plugins needed: the *Noise Removal* effect is
-  [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet), an open-source speech
-  enhancement model by Hendrik Schröter et al. It removes fans, keyboards, traffic and room
-  noise at full 48 kHz quality, adds ~40 ms of latency and uses ~2.5% of a core. A Strength
-  slider keeps some room sound if you want it. It's the default when Supertone Clear isn't installed.
-- **Guided setup**: first launch walks through mic access, the driver, a live "say something"
-  check, and picking Voxat Mic in your apps. Each step ticks itself off as it happens.
-- **Mic only when needed**: Voxat opens your microphone only while an app is using Voxat
-  Mic (or Voxat's own window is showing), so macOS doesn't show it as recording all day.
-  Waking up takes about 0.1 s.
-- **Profiles**: each profile saves its effect chain, plugin settings, and on/off state.
-  There's always a Default profile. Switch from the menu bar in one click: the new chain
-  warms up on live audio alongside the current one, then crossfades in with no gap.
-- **Signal-flow editor**: Microphone → effect cards → Voxat Mic. Drag to reorder, ＋ to
-  insert anywhere, open each plugin's own UI.
-- **Live waveform**: raw mic (grey) vs. what apps hear (mint), with a "compare with raw
-  mic" switch.
-- **Menu bar status at a glance**: a flat line when off, a still wave when ready, a mint
-  wave that moves with your voice when an app is listening, and an orange badge if an app
-  records from another mic (or listens while Voxat is off). The panel lists which apps are
-  using Voxat Mic right now.
-- **Test with an audio diff**: record 10 s and see both takes on one timeline (mint =
-  kept, coral = removed), with how much the background dropped and whether your voice
-  changed. Play with an instant, in-sync A/B switch between processed and original.
-- **Driver install** from inside the app (admin prompt), plus diagnostics (latency,
-  clock drift, dropouts).
-- **URL scheme** for hotkeys/Shortcuts/Raycast:
-  `voxat://profile?name=Calls`, `voxat://toggle`, `voxat://menu`, `voxat://bypass`.
+### Noise removal, built in
 
-## Build
+[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) runs on-device at full 48 kHz:
+fans, keyboards, traffic and room noise out, your voice untouched. **~40 ms** of latency,
+**~2.5%** of one core. No account, no cloud.
 
-Requires macOS 15+ and the Xcode Command Line Tools (full Xcode not needed).
+### Your plugins, in a signal flow
+
+Chain any Audio Unit: Supertone Clear, EQs, compressors. Drag to reorder, open each
+plugin's own UI, and save chains as profiles. Switching profiles crossfades, with no gap.
+
+<p align="center"><img src="docs/images/profile.png" width="860" alt="Signal flow: Microphone → Clear → AUNBandEQ → Voxat Mic"></p>
+
+### See exactly what it removes
+
+Record 10 seconds and get an audio diff: **mint** is what's kept, **coral** is what's
+removed, with the measured change for background and voice. A/B the same moment with
+one click.
+
+<p align="center"><img src="docs/images/test.png" width="860" alt="Test pane: audio diff of processed vs original, Background −13 dB, Voice −2 dB"></p>
+
+### Always in the menu bar
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+The icon tells you everything at a glance: off, ready, **live** (moves with your voice),
+bypassed, or an **orange badge** when an app records from a different mic.
+
+The panel shows which apps are listening, the live signal, and your profiles.
+
+The mic only opens while an app is using Voxat Mic, so macOS doesn't show you as recording all day.
+
+</td>
+<td width="50%" align="center">
+<img src="docs/images/menu.png" width="320" alt="Menu bar panel: live in QuickTime Player, profiles list">
+</td>
+</tr>
+</table>
+
+<p align="center"><img src="docs/images/menubar-icons.png" width="860" alt="Menu bar icon states: off, starting, ready, live, bypass, warnings"></p>
+
+### Set up in a minute
+
+A guided first run: mic access, driver install, a live "say something" check, and
+picking Voxat Mic in your apps. Each step ticks itself off as it happens.
+
+<p align="center"><img src="docs/images/setup.png" width="560" alt="Setup window with four steps checking themselves off"></p>
+
+### And
+
+- **Hands-free**: launches quietly at login. If Voxat Mic is your default input and Voxat
+  is off, your real mic takes over.
+- **Automation**: `voxat://profile?name=Calls`, `voxat://toggle`, `voxat://bypass`,
+  `voxat://menu`, `voxat://test` for Shortcuts, Raycast or hotkeys.
+- **Updates** via Sparkle. **Crash reports** via Sentry: anonymous, never audio, opt-out in Settings.
+
+## Install
+
+Download the DMG from [Releases](../../releases), drag Voxat to Applications, and follow
+the setup window. Then pick **Voxat Mic** as the microphone in your apps.
+
+## Build from source
+
+macOS 15+, Xcode Command Line Tools and Rust (`rustup`). Full Xcode isn't needed.
 
 ```sh
-git clone --recursive <repo-url> voxat   # or: git submodule update --init
-cd voxat
-scripts/build-app.sh                        # builds the driver + build/Voxat.app (driver bundled inside)
-open build/Voxat.app                      # allow mic access, then click "Install driver"
+git clone --recursive https://github.com/logaretm/voxat.git && cd voxat
+scripts/build-app.sh          # driver + DeepFilterNet + app → build/Voxat.app
+open build/Voxat.app
 ```
 
-Then pick **Voxat Mic** as the microphone in your apps.
+<details>
+<summary><b>Releases</b></summary>
 
-The driver can be reinstalled or removed from the Driver pane, or with
-`sudo scripts/install-driver.sh` / `sudo scripts/uninstall-driver.sh`.
+**Actions → Release → Run workflow** (or `gh workflow run release.yml -f bump=minor`). Pick a bump or an
+exact version; it builds on a macOS 26 runner, tags `vX.Y.Z` and publishes `Voxat-X.Y.Z.dmg` with a signed
+Sparkle `appcast.xml`. **dry_run** only builds the artifact. Developer ID signing, notarization and Sentry
+symbol upload kick in when their secrets are set.
 
-## Releases
+Locally: `VERSION=1.2.3 scripts/build-app.sh && scripts/make-dmg.sh`.
 
-Run **Actions → Release → Run workflow** on GitHub (or `gh workflow run release.yml -f bump=minor`).
-Pick a bump (patch/minor/major) from the latest `v*` tag or type an exact version. The workflow
-builds on a macOS 26 runner, tags `vX.Y.Z`, and publishes a GitHub Release with `Voxat-X.Y.Z.dmg`.
-Tick **dry_run** to only build the DMG as a workflow artifact.
+</details>
 
-Locally: `VERSION=1.2.3 scripts/build-app.sh && scripts/make-dmg.sh` → `build/Voxat-1.2.3.dmg`.
-
-Installed apps update themselves with [Sparkle](https://sparkle-project.org): each release
-publishes a signed `appcast.xml`, and the app checks the latest release daily (General →
-Updates, or **Check for Updates…** in the menu bar). Pre-releases aren't offered as updates.
-
-Until a Developer ID is set up, builds are ad-hoc signed: on first launch, right-click the
-app → **Open**.
-
-## Layout
+<details>
+<summary><b>Project layout</b></summary>
 
 | Path | What |
 |---|---|
-| `app/Sources/Voxat/Pipeline.swift` | Realtime audio: mic AUHAL → AVAudioEngine (manual rendering) → ring buffer → drift-compensating resampler → virtual device |
-| `app/Sources/Voxat/AppModel.swift` | App state, profiles, plugin pool, persistence |
-| `app/Sources/Voxat/Views.swift` | SwiftUI: settings window, signal flow, menu bar panel |
-| `app/Sources/Voxat/DriverInstaller.swift` | Installs the bundled driver with an admin prompt |
-| `design/render-icon.swift` | Draws the app icon (rendered at build time) |
-| `scripts/` | Build/install scripts |
-| `vendor/BlackHole` | Driver source (submodule), built with custom device names |
-| `app/Sources/Voxat/NoiseRemoval.swift` | Built-in Noise Removal: DeepFilterNet as an in-process Audio Unit (+ resampler for non-48 kHz mics) |
-| `dfn/`, `vendor/DeepFilterNet` | Rust wrapper crate that builds DeepFilterNet (submodule) into a static library |
+| `app/Sources/Voxat/Pipeline.swift` | Realtime audio: mic → AVAudioEngine (manual rendering) → ring buffer → drift-compensating resampler → virtual device |
+| `app/Sources/Voxat/NoiseRemoval.swift` | DeepFilterNet as an in-process Audio Unit |
+| `app/Sources/Voxat/AppModel.swift` | State, profiles, plugin pool, persistence |
+| `app/Sources/Voxat/Views.swift` | SwiftUI: window, signal flow, menu bar panel |
+| `dfn/`, `vendor/DeepFilterNet` | Rust crate that builds DeepFilterNet into a static library |
+| `vendor/BlackHole` | Driver source, built as "Voxat Mic" |
+| `scripts/` | Build, DMG, appcast and install scripts |
 
-## Notes
+</details>
 
+<details>
+<summary><b>Notes</b></summary>
+
+- Effects must support mono. Audio Units only, not VST3.
+- Clear's defaults pass audio through: lower Ambience and Voice Reverb in its window. It adds ~110 ms.
 - Profiles live in `~/Library/Application Support/Voxat/profiles.plist`.
-- Effects must support mono (Clear does). Only Audio Units are hosted, not VST3.
-- Clear's default settings pass audio through unchanged: turn Ambience and Voice Reverb
-  down in its window.
-- Clear adds ~110 ms of latency; the total is shown in the app.
-- `build-app.sh` stamps the real SDK version on the binary. SwiftPM otherwise records the
-  deployment target, which makes macOS run the app with the old visual style.
+
+</details>
 
 ## Credits
 
 - **[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet)** by Hendrik Schröter, Tobias Rosenkranz,
-  Alberto N. Escalante-B. and Andreas Maier powers the built-in noise removal (MIT / Apache-2.0).
-  It runs on Sonos' [tract](https://github.com/sonos/tract) inference engine.
-- **[BlackHole](https://github.com/ExistentialAudio/BlackHole)** by Existential Audio is the base of the
-  Voxat Mic driver (GPL-3.0).
-- **[Sparkle](https://sparkle-project.org)** handles updates (MIT).
-- **[Sentry](https://sentry.io)** reports crashes (MIT). Anonymous, never audio, and can be turned off in Settings.
+  Alberto N. Escalante-B. and Andreas Maier: the built-in noise removal (MIT / Apache-2.0), running on
+  Sonos' [tract](https://github.com/sonos/tract).
+- **[BlackHole](https://github.com/ExistentialAudio/BlackHole)** by Existential Audio: the base of the Voxat Mic driver (GPL-3.0).
+- **[Sparkle](https://sparkle-project.org)** (updates) and **[Sentry](https://sentry.io)** (crash reports), both MIT.
 
-Full list, including every Rust crate: [THIRD_PARTY.md](THIRD_PARTY.md).
+Everything else, including every Rust crate: [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License
 
-MIT for the app and scripts; see [LICENSE](LICENSE) and [NOTICE](NOTICE). The bundled audio driver is built from
-[BlackHole](https://github.com/ExistentialAudio/BlackHole) and is GPL-3.0. DeepFilterNet is MIT / Apache-2.0.
+MIT, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The bundled driver is GPL-3.0 (BlackHole).

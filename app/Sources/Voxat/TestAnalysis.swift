@@ -99,6 +99,6 @@ struct TestAnalysis: Equatable {
                             duration: Double(n) / rate,
                             backgroundChange: change { $0 <= quiet },
                             voiceChange: change { $0 >= loud },
-                            hasSpeech: speechLevel > -50 && loud > quiet * 10)
+                            hasSpeech: speechLevel > -50 && loud > quiet * 4)   // voice ≥ 6 dB over the quietest stretches
     }
 }
