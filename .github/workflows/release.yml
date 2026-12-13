@@ -51,8 +51,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
-          fetch-depth: 0   # tags + commit count for versioning
+          fetch-depth: 0   # tags + commit count for versioning (our repo only)
+
+      # Submodules only need their pinned commit, not their history.
+      - name: Submodules
+        id: submodules
+        run: |
+          git submodule update --init --recursive --depth 1
+          echo "dfn=$(git rev-parse HEAD:vendor/DeepFilterNet)" >> "$GITHUB_OUTPUT"
 
       - name: Compute version
         id: version
@@ -83,10 +89,37 @@ jobs:
           echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Toolchain
+        id: toolchain
         run: |
           xcodebuild -version
           swift --version
           echo "SDK $(xcrun --show-sdk-version)"
+          echo "xcode=$(xcodebuild -version | head -1 | tr -d ' ')" >> "$GITHUB_OUTPUT"
+          echo "rust=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+
+      # The DeepFilterNet library only changes with its sources: reuse it and skip cargo entirely.
+      - name: Cache DeepFilterNet library
+        id: dfn-cache
+        uses: actions/cache@v4
+        with:
+          path: dfn/target/release/libvoxat_dfn.a
+          key: dfn-lib-${{ runner.os }}-${{ steps.toolchain.outputs.rust }}-${{ steps.submodules.outputs.dfn }}-${{ hashFiles('dfn/Cargo.lock', 'dfn/Cargo.toml', 'dfn/src/**') }}
+
+      # On a miss, at least the ~110 registry crates (tract etc.) come from cache.
+      - name: Cache Rust dependencies
+        if: steps.dfn-cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dfn -> target
+          key: ${{ steps.submodules.outputs.dfn }}
+
+      - name: Cache SwiftPM
+        uses: actions/cache@v4
+        with:
+          path: app/.build
+          key: spm-${{ runner.os }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('app/Package.resolved') }}-${{ hashFiles('app/Sources/**') }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('app/Package.resolved') }}-
 
       - name: Import Developer ID certificate
         if: env.MACOS_CERT_P12 != ''
@@ -111,6 +144,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           BUILD_NUMBER: ${{ steps.version.outputs.build }}
+          DFN_PREBUILT: ${{ steps.dfn-cache.outputs.cache-hit == 'true' && '1' || '' }}
         run: scripts/build-app.sh
 
       - name: Make DMG

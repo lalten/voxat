@@ -8,13 +8,39 @@ VERSION="${VERSION:-$(git -C "$ROOT" describe --tags --abbrev=0 --match 'v*' 2>/
 VERSION="${VERSION:-0.0.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)}"
 echo "Building Voxat $VERSION ($BUILD_NUMBER)"
-"$ROOT/scripts/build-driver.sh"
+mkdir -p "$ROOT/build"
+# The driver and the icon don't depend on the compile below: build them alongside it.
+"$ROOT/scripts/build-driver.sh" > "$ROOT/build/driver.log" 2>&1 &
+DRIVER_PID=$!
+(
+  ICONSET="$ROOT/build/AppIcon.iconset"
+  rm -rf "$ICONSET"; mkdir -p "$ICONSET"
+  swiftc -O "$ROOT/design/render-icon.swift" -o "$ROOT/build/render-icon"
+  for sz in 16 32 128 256 512; do
+    "$ROOT/build/render-icon" $sz "$ICONSET/icon_${sz}x${sz}.png"
+    "$ROOT/build/render-icon" $((sz*2)) "$ICONSET/icon_${sz}x${sz}@2x.png"
+  done
+  iconutil -c icns "$ICONSET" -o "$ROOT/build/AppIcon.icns"
+) > "$ROOT/build/icon.log" 2>&1 &
+ICON_PID=$!
+( cd "$ROOT/app" && swift package resolve > /dev/null ) &   # fetch Swift packages while Rust compiles
+RESOLVE_PID=$!
+
 # DeepFilterNet (Rust) → dfn/target/release/libvoxat_dfn.a, linked into the app.
-( cd "$ROOT/dfn" && MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --release --locked --quiet )
+# DFN_PREBUILT=1 (CI cache hit): the library is already there for exactly these sources; skip cargo.
+DFN_LIB="$ROOT/dfn/target/release/libvoxat_dfn.a"
+if [ "${DFN_PREBUILT:-}" = 1 ] && [ -f "$DFN_LIB" ]; then
+  echo "Using cached $(basename "$DFN_LIB")"
+else
+  ( cd "$ROOT/dfn" && MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --release --locked --quiet )
+fi
+wait $RESOLVE_PID
 cd "$ROOT/app"
 swift build -c release --arch arm64
 BIN="$(swift build -c release --arch arm64 --show-bin-path)/Voxat"
 
+wait $DRIVER_PID || { cat "$ROOT/build/driver.log"; echo "driver build failed"; exit 1; }
+wait $ICON_PID || { cat "$ROOT/build/icon.log"; echo "icon render failed"; exit 1; }
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Voxat"
@@ -75,15 +101,8 @@ $SENTRY_PLIST
 </dict>
 </plist>
 PLIST
-# App icon, rendered from design/render-icon.swift.
-ICONSET="$ROOT/build/AppIcon.iconset"
-rm -rf "$ICONSET"; mkdir -p "$ICONSET"
-swiftc -O "$ROOT/design/render-icon.swift" -o "$ROOT/build/render-icon"
-for sz in 16 32 128 256 512; do
-  "$ROOT/build/render-icon" $sz "$ICONSET/icon_${sz}x${sz}.png"
-  "$ROOT/build/render-icon" $((sz*2)) "$ICONSET/icon_${sz}x${sz}@2x.png"
-done
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+# App icon, rendered from design/render-icon.swift (in the background, above).
+cp "$ROOT/build/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 # Sign: nested driver first, then the app, always with the hardened runtime so local builds
 # behave like notarized releases. SIGN_IDENTITY="Developer ID Application: …" for releases;
