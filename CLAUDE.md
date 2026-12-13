@@ -32,6 +32,7 @@ pkill -x Voxat; open build/Voxat.app      # relaunch after every build
 - The menu bar panel: `open voxat://menu`, then `swift tools/screenshot.swift /tmp/m.png --menu`.
 - Mic warnings: `osascript -e 'tell application "QuickTime Player" to new audio recording'` makes a Dock app record
   from the default input. Command-line recorders don't count (they're not apps). Quit QuickTime afterwards.
+- Login launches stay in the menu bar (no window, mic closed). Simulate: `open build/Voxat.app --args -simulateLoginLaunch YES`.
 - A fresh build's first launch loads Clear slowly (macOS re-validates plugins); wait before toggling.
 - State on disk: `~/Library/Application Support/Voxat/profiles.plist` (binary; read with `plistlib`),
   prefs in `defaults read dev.awad.voxat`.

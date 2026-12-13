@@ -22,8 +22,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     static let statusAutosaveName = "VoxatStatus"
 
+    private var launchedAtLogin = false
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         LegacyMigration.run()
+        launchedAtLogin = Self.isLoginLaunch()
+    }
+
+    /// Started by "Open at login"? Then stay in the menu bar: showing the window would open the
+    /// mic (for the live waveform) and light macOS's recording indicator at every login.
+    private static func isLoginLaunch() -> Bool {
+        // For testing: open build/Voxat.app --args -simulateLoginLaunch YES
+        if UserDefaults.standard.bool(forKey: "simulateLoginLaunch") { return true }
+        // Login items get this flag on the launch event…
+        if let event = NSAppleEventManager.shared().currentAppleEvent,
+           event.eventID == kAEOpenApplication,
+           event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem {
+            return true
+        }
+        // …but not reliably for SMAppService, so also treat "within 90 s of logging in" as a login launch.
+        guard let login = consoleLoginTime() else { return false }
+        return Date().timeIntervalSince(login) < 90
+    }
+
+    /// When the current user logged in at the console (from the utmpx login records).
+    private static func consoleLoginTime() -> Date? {
+        let user = NSUserName()
+        var latest: Date?
+        setutxent()
+        defer { endutxent() }
+        while let entry = getutxent() {
+            var e = entry.pointee
+            guard e.ut_type == USER_PROCESS else { continue }
+            let name = withUnsafeBytes(of: &e.ut_user) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
+            let line = withUnsafeBytes(of: &e.ut_line) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
+            guard name == user, line == "console" else { continue }
+            let t = Date(timeIntervalSince1970: TimeInterval(e.ut_tv.tv_sec))
+            if latest == nil || t > latest! { latest = t }
+        }
+        return latest
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -32,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             Updates.shared.start()
             setUpStatusItem()
             MicWatcher.shared.start()
-            showWindow()
+            if !launchedAtLogin { showWindow() }
         }
     }
 
