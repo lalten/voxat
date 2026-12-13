@@ -93,62 +93,89 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover = pop
 
         let model = AppModel.shared
-        iconSubscription = model.$running.combineLatest(model.$bypassAll, MicWatcher.shared.$warnings)
+        iconSubscription = Publishers.CombineLatest4(model.$running, model.$starting, model.$bypassAll,
+                                                     MicWatcher.shared.$clients)
             .receive(on: RunLoop.main)
-            .sink { [weak self] running, bypass, warnings in
-                self?.updateStatusIcon(running: running, bypass: bypass, warnings: warnings)
+            .sink { [weak self] running, starting, bypass, clients in
+                MainActor.assumeIsolated {
+                    self?.statusInputs = (running, starting, bypass, clients)
+                    self?.updateStatusIcon()
+                }
             }
     }
 
-    private var lastWarningIDs: Set<String> = []
-    private var blinkTimer: Timer?
-    private var blinkOn = false
+    // MARK: Menu bar icon (see StatusGlyph for the visual language)
 
-    /// Normal icon reflects run state. While an app records without Voxat Mic (or into a silent
-    /// Voxat Mic), it becomes an orange warning; a newly affected app makes it blink a few times first.
+    private var statusInputs: (running: Bool, starting: Bool, bypass: Bool, clients: [MicWatcher.Client])
+        = (false, true, false, [])
+    private var knownWarningIDs: Set<String> = []
+    private var blinkUntil = Date.distantPast
+    private var animationTimer: Timer?
+    private var phase: CGFloat = 0
+    private var smoothedLevel: CGFloat = 0
+    private var lastGlyph: StatusGlyph?
+
     @MainActor
-    private func updateStatusIcon(running: Bool, bypass: Bool, warnings: [MicWatcher.Warning]) {
-        guard let button = statusItem?.button else { return }
-        let normalName = running ? (bypass ? "mic" : "waveform.and.mic") : "mic.slash"
-        let normal = NSImage(systemSymbolName: normalName, accessibilityDescription: "Voxat")
-        normal?.isTemplate = true
+    private func updateStatusIcon() {
+        let (running, starting, bypass, clients) = statusInputs
+        let warnings = clients.filter { $0.problem != nil }
+        let users = clients.filter(\.usesVoxat)
 
+        // A newly affected app makes the badge blink for a few seconds before it holds steady.
         let ids = Set(warnings.map(\.id))
-        let isNew = !ids.subtracting(lastWarningIDs).isEmpty
-        lastWarningIDs = ids
+        if !ids.subtracting(knownWarningIDs).isEmpty { blinkUntil = Date().addingTimeInterval(4) }
+        knownWarningIDs = ids
 
-        guard let first = warnings.first else {
-            blinkTimer?.invalidate(); blinkTimer = nil
-            button.image = normal
-            button.toolTip = "Voxat"
-            return
-        }
-        let warn = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Microphone warning")?
-            .withSymbolConfiguration(.init(paletteColors: [.black, .systemOrange]))
-        switch first.problem {
-        case .bypassing(let device): button.toolTip = "\(first.appName) is recording from \(device), not Voxat Mic"
-        case .silent: button.toolTip = "\(first.appName) is listening to Voxat Mic, but Voxat is off"
-        }
-        guard isNew else {
-            if blinkTimer == nil { button.image = warn }
-            return
-        }
-        blinkTimer?.invalidate()
-        var flips = 0
-        blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self, let button = self.statusItem?.button else { timer.invalidate(); return }
-                flips += 1
-                self.blinkOn.toggle()
-                button.image = self.blinkOn ? warn : normal
-                if flips >= 9 {   // ends on the warning icon
-                    timer.invalidate(); self.blinkTimer = nil
-                    button.image = warn
-                }
+        let live = running && !users.isEmpty
+        let blinking = !warnings.isEmpty && Date() < blinkUntil
+        let needsTimer = live || blinking
+        if needsTimer, animationTimer == nil {
+            animationTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.animationTick() }
             }
+        } else if !needsTimer {
+            animationTimer?.invalidate(); animationTimer = nil
         }
-        button.image = warn
-        blinkOn = true
+
+        var glyph = StatusGlyph()
+        glyph.shape = !running && !starting ? .flat : bypass ? .raw : .wave
+        glyph.faded = starting && !running
+        glyph.live = live
+        glyph.phase = phase
+        glyph.level = smoothedLevel
+        glyph.badge = !warnings.isEmpty && (!blinking || Int(Date().timeIntervalSinceReferenceDate / 0.45) % 2 == 0)
+
+        let tip: String
+        if let w = warnings.first {
+            switch w.problem {
+            case .bypassing(let device)?: tip = "\(w.name) is recording from \(device), not Voxat Mic"
+            default: tip = "\(w.name) is listening to Voxat Mic, but Voxat is off"
+            }
+        } else if live {
+            tip = "Voxat is live in " + ListFormatter.localizedString(byJoining: users.map(\.name))
+        } else if running {
+            tip = "Voxat is on. No app is using Voxat Mic."
+        } else {
+            tip = starting ? "Voxat is starting" : "Voxat is off"
+        }
+        let fullTip = bypass && running ? tip + " (bypass: apps hear your raw mic)" : tip
+
+        guard let button = statusItem?.button else { return }
+        if glyph != lastGlyph {
+            button.image = glyph.image(accessibility: fullTip)
+            lastGlyph = glyph
+        }
+        if button.toolTip != fullTip { button.toolTip = fullTip }
+    }
+
+    /// 20 fps while live (the wave flows and swells with your voice) or while the badge blinks.
+    @MainActor
+    private func animationTick() {
+        phase = (phase + 0.55 / 20).truncatingRemainder(dividingBy: 1)
+        let out = MeterModel.shared.outLevel
+        let target = CGFloat(max(0, min(1, (20 * log10(max(out, 1e-5)) + 54) / 44)))
+        smoothedLevel += (target - smoothedLevel) * (target > smoothedLevel ? 0.45 : 0.12)
+        updateStatusIcon()
     }
 
     @objc private func togglePopover(_ sender: Any?) {

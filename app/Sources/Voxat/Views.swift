@@ -377,13 +377,18 @@ struct DetailView: View {
 
 struct SidebarStatus: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject private var watcher = MicWatcher.shared
 
     var body: some View {
         HStack(spacing: 10) {
             AppIconView(size: 34)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Voxat").font(.body.weight(.medium))
-                Text(model.statusTitle).font(.caption).foregroundStyle(.secondary)
+                if model.running, !watcher.voxatUsers.isEmpty {
+                    Text("Live").font(.caption.weight(.medium)).foregroundStyle(mint)
+                } else {
+                    Text(model.running ? "Ready" : model.statusTitle).font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -393,6 +398,13 @@ struct SidebarStatus: View {
 
 struct GeneralPane: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject private var watcher = MicWatcher.shared
+
+    private var heroTitle: String {
+        if model.starting { return "Starting Voxat…" }
+        if !model.running { return "Voxat is off" }
+        return watcher.voxatUsers.isEmpty ? "Voxat is on" : "Voxat is live"
+    }
 
     var body: some View {
         Form {
@@ -401,12 +413,15 @@ struct GeneralPane: View {
                     AppIconView(size: 44)
                         .overlay(alignment: .bottomTrailing) { statusBadge.offset(x: 3, y: 3) }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.starting ? "Starting Voxat…" : model.running ? "Voxat is running" : "Voxat is off")
-                            .font(.headline)
-                        Text(model.starting ? "Loading your effects."
-                             : model.running ? "Your processed voice is available as “Voxat Mic”."
-                             : "Turn it on to send your voice to “Voxat Mic”.")
-                            .font(.callout).foregroundStyle(.secondary)
+                        Text(heroTitle).font(.headline)
+                        if model.running, !watcher.voxatUsers.isEmpty {
+                            InUseByLine(users: watcher.voxatUsers)
+                        } else {
+                            Text(model.starting ? "Loading your effects."
+                                 : model.running ? "Ready. Pick “Voxat Mic” as the microphone in any app."
+                                 : "Turn it on to send your voice to “Voxat Mic”.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     if model.starting { ProgressView().controlSize(.small) }
@@ -958,14 +973,25 @@ struct MenuPanel: View {
     @ObservedObject private var updates = Updates.shared
     @ObservedObject private var watcher = MicWatcher.shared
 
+    @ViewBuilder private var headerStatus: some View {
+        let profile = model.profiles.first { $0.id == model.activeProfileID }?.name
+        let suffix = profile.map { " · \($0)" } ?? ""
+        if model.running, !watcher.voxatUsers.isEmpty {
+            Text("Live in \(ListFormatter.localizedString(byJoining: watcher.voxatUsers.map(\.name)))\(suffix)")
+                .font(.caption.weight(.medium)).foregroundStyle(mint).lineLimit(1)
+        } else {
+            Text(model.running ? "Ready\(suffix)" : model.statusTitle)
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 AppIconView(size: 32)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Voxat").font(.headline)
-                    Text(model.running ? "Feeding “Voxat Mic”" : model.statusTitle)
-                        .font(.caption).foregroundStyle(.secondary)
+                    headerStatus
                 }
                 Spacer()
                 Toggle("", isOn: model.runningBinding)
@@ -974,12 +1000,9 @@ struct MenuPanel: View {
             }
             .padding(14)
 
-            if !watcher.warnings.isEmpty {
+            if model.running || !watcher.clients.isEmpty {
                 Divider()
-                VStack(spacing: 8) {
-                    ForEach(watcher.warnings) { MicWarningRow(warning: $0) }
-                }
-                .padding(12)
+                InUseSection(clients: watcher.clients, running: model.running)
             }
 
             Divider()
@@ -1160,50 +1183,118 @@ struct UpdatesSection: View {
     }
 }
 
-/// Menu panel banner: an app is recording without Voxat Mic, or into a silent Voxat Mic.
-struct MicWarningRow: View {
-    let warning: MicWatcher.Warning
+/// Menu panel: every app recording right now and which microphone it uses.
+struct InUseSection: View {
+    let clients: [MicWatcher.Client]
+    let running: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("In use")
+                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.horizontal, 9).padding(.top, 4).padding(.bottom, 3)
+            if clients.isEmpty {
+                Text("No app is using Voxat Mic right now.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+            }
+            ForEach(clients) { ClientRow(client: $0) }
+        }
+        .padding(5)
+    }
+}
+
+struct ClientRow: View {
+    let client: MicWatcher.Client
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.title3)
-                .foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.callout.weight(.semibold))
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    if warning.problem == .silent {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 9) {
+                AppIcon(path: client.appPath).frame(width: 22, height: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(client.name).lineLimit(1)
+                    if let detail {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 6)
+                if client.problem == nil { MicChip(client: client) }
+            }
+            if let problem = client.problem {
+                HStack(spacing: 6) {
+                    if problem == .silent {
                         Button("Turn On Voxat") { model.runningBinding.wrappedValue = true }
                             .buttonStyle(.borderedProminent).tint(.orange)
                     }
-                    Button("Ignore") { MicWatcher.shared.ignore(warning.bundleID) }
-                        .help("Don’t warn about \(warning.appName) again")
+                    Button("Ignore") { MicWatcher.shared.ignore(client.id) }
+                        .help("Don’t warn about \(client.name) again")
                 }
                 .controlSize(.small)
-                .padding(.top, 3)
+                .padding(.leading, 31)
             }
-            Spacer(minLength: 0)
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.orange.opacity(0.12)))
+        .padding(.horizontal, 9).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(client.problem != nil ? Color.orange.opacity(0.13) : .clear))
     }
 
-    private var title: String {
-        switch warning.problem {
-        case .bypassing: return "\(warning.appName) isn’t using Voxat Mic"
-        case .silent: return "\(warning.appName) hears silence"
+    private var detail: String? {
+        switch client.problem {
+        case .bypassing(let device)?: return "Recording from \(device), not Voxat Mic."
+        case .silent?: return "Hears silence: Voxat is off."
+        case nil: return client.isIgnored && !client.usesVoxat ? "Ignored" : nil
         }
     }
+}
 
-    private var detail: String {
-        switch warning.problem {
-        case .bypassing(let device):
-            return "It’s recording from \(device). Pick “Voxat Mic” in its audio settings."
-        case .silent:
-            return "It’s listening to Voxat Mic, but Voxat is off."
+/// Which microphone an app records from: mint for Voxat Mic, orange when it skips it.
+struct MicChip: View {
+    let client: MicWatcher.Client
+
+    var body: some View {
+        let color: Color = client.problem != nil ? .orange : client.usesVoxat ? mint : .secondary
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(client.usesVoxat ? "Voxat Mic" : client.device).lineLimit(1)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(client.problem != nil ? Color.orange : client.usesVoxat ? Color.primary : Color.secondary)
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(Capsule().fill(color.opacity(0.15)))
+        .frame(maxWidth: 150, alignment: .trailing)
+    }
+}
+
+/// "Used by [icon] Dia and [icon] Zoom" for the status card.
+struct InUseByLine: View {
+    let users: [MicWatcher.Client]
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text("Used by").foregroundStyle(.secondary)
+            ForEach(Array(users.prefix(4).enumerated()), id: \.element.id) { i, u in
+                if i > 0 { Text(i == users.prefix(4).count - 1 ? "and" : ",").foregroundStyle(.secondary) }
+                AppIcon(path: u.appPath).frame(width: 16, height: 16)
+                Text(u.name)
+            }
+            if users.count > 4 { Text("+\(users.count - 4)").foregroundStyle(.secondary) }
+        }
+        .font(.callout)
+        .lineLimit(1)
+    }
+}
+
+/// An app's Finder icon, or a generic terminal glyph for command-line tools.
+struct AppIcon: View {
+    let path: String?
+
+    var body: some View {
+        if let path {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().interpolation(.high)
+        } else {
+            Image(systemName: "terminal").resizable().scaledToFit().foregroundStyle(.secondary).padding(2)
         }
     }
 }

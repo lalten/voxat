@@ -2,9 +2,10 @@ import AppKit
 import Combine
 import CoreAudio
 
-/// Notices apps that record from a microphone other than Voxat Mic (while Voxat is on), or from
-/// Voxat Mic while Voxat is off (they'd hear silence). Uses Core Audio's per-process objects
-/// (macOS 14+), polled once a second on the main thread: a few property reads, no audio involved.
+/// Who is recording right now, and from which microphone. Reads Core Audio's per-process objects
+/// (macOS 14+) once a second on the main thread: a few property reads, no audio involved.
+///
+/// Drives the menu bar icon (live / warning), the "In use" list in the panel, and the status card.
 final class MicWatcher: ObservableObject {
     static let shared = MicWatcher()
 
@@ -15,15 +16,23 @@ final class MicWatcher: ObservableObject {
         case silent
     }
 
-    struct Warning: Equatable, Identifiable {
-        let bundleID: String
-        let appName: String
-        let problem: Problem
-        var id: String { bundleID }
+    /// One app (all its processes merged) that's recording right now.
+    struct Client: Equatable, Identifiable {
+        let id: String            // bundle ID, or the process name for command-line tools
+        let name: String
+        let appPath: String?      // for the icon
+        let usesVoxat: Bool
+        let device: String        // the microphone it records from
+        let problem: Problem?     // nil when fine, ignored, or not a Dock app
+        let isIgnored: Bool
     }
 
-    /// Current warnings, newest app first. Empty when everything routes through Voxat Mic.
-    @Published private(set) var warnings: [Warning] = []
+    /// Apps listening to Voxat Mic, plus Dock apps recording from another mic while Voxat is on.
+    /// Problems first, then by name; stable so the UI doesn't reshuffle every second.
+    @Published private(set) var clients: [Client] = []
+
+    var warnings: [Client] { clients.filter { $0.problem != nil } }
+    var voxatUsers: [Client] { clients.filter(\.usesVoxat) }
 
     @Published var isEnabled: Bool {
         didSet { UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey); refresh() }
@@ -47,8 +56,8 @@ final class MicWatcher: ObservableObject {
         refresh()
     }
 
-    func ignore(_ bundleID: String) {
-        ignored.insert(bundleID)
+    func ignore(_ id: String) {
+        ignored.insert(id)
         UserDefaults.standard.set(Array(ignored), forKey: Self.ignoredKey)
         refresh()
     }
@@ -60,53 +69,71 @@ final class MicWatcher: ObservableObject {
     }
 
     func refresh() {
-        let found = isEnabled ? scan() : []
-        if found != warnings { warnings = found }
+        let found = scan()
+        if found != clients { clients = found }
     }
 
-    private func scan() -> [Warning] {
+    private func scan() -> [Client] {
         let model = MainActor.assumeIsolated { AppModel.shared }
         let voxatOn = MainActor.assumeIsolated { model.running || model.starting }
         guard let voxatMic = AudioDevices.device(uid: AudioDevices.virtualMicUID) else { return [] }
 
-        var result: [Warning] = []
+        struct Seen { var name: String; var appPath: String?; var isDockApp: Bool; var usesVoxat = false; var other: AudioObjectID? }
+        var seen: [String: Seen] = [:]
         for process in Self.objectList(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) {
             guard Self.u32(process, kAudioProcessPropertyIsRunningInput) != 0 else { continue }
             let pid = Self.pid(process)
-            guard pid != ownPID, let app = Self.userApp(for: pid), !ignored.contains(app.bundleID) else { continue }
+            guard pid != ownPID else { continue }
             let inputs = Self.objectList(process, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeInput)
             guard !inputs.isEmpty else { continue }
 
-            let problem: Problem?
-            if inputs.contains(voxatMic) {
-                problem = voxatOn ? nil : .silent
-            } else {
-                problem = voxatOn ? .bypassing(device: AudioDevices.string(inputs[0], kAudioObjectPropertyName) ?? "another microphone") : nil
-            }
-            if let problem, !result.contains(where: { $0.bundleID == app.bundleID }) {
-                result.append(Warning(bundleID: app.bundleID, appName: app.name, problem: problem))
+            let key: String, entry: Seen
+            if let app = Self.app(for: pid) {
+                key = app.bundleID
+                entry = seen[key] ?? Seen(name: app.name, appPath: app.path, isDockApp: app.isDockApp)
+            } else if let path = Self.executablePath(pid) {
+                key = (path as NSString).lastPathComponent
+                entry = seen[key] ?? Seen(name: key, appPath: nil, isDockApp: false)
+            } else { continue }
+            var e = entry
+            if inputs.contains(voxatMic) { e.usesVoxat = true } else { e.other = e.other ?? inputs.first }
+            seen[key] = e
+        }
+
+        var result: [Client] = []
+        for (id, e) in seen {
+            let ignoredApp = ignored.contains(id)
+            if e.usesVoxat {
+                let problem: Problem? = !voxatOn && e.isDockApp && isEnabled && !ignoredApp ? .silent : nil
+                result.append(Client(id: id, name: e.name, appPath: e.appPath, usesVoxat: true,
+                                     device: "Voxat Mic", problem: problem, isIgnored: ignoredApp))
+            } else if voxatOn, e.isDockApp, let other = e.other {
+                // Recording from another mic only matters while Voxat is on; system daemons and
+                // command-line tools never count (Siri, dictation, scripts).
+                let device = AudioDevices.string(other, kAudioObjectPropertyName) ?? "another microphone"
+                let problem: Problem? = isEnabled && !ignoredApp ? .bypassing(device: device) : nil
+                result.append(Client(id: id, name: e.name, appPath: e.appPath, usesVoxat: false,
+                                     device: device, problem: problem, isIgnored: ignoredApp))
             }
         }
-        return result
+        return result.sorted {
+            ($0.problem != nil ? 0 : 1, $0.name.localizedLowercase) < ($1.problem != nil ? 0 : 1, $1.name.localizedLowercase)
+        }
     }
 
-    /// The user-facing app behind a process. Helpers (e.g. Chrome's audio service, which does the
-    /// recording for a Meet tab) resolve to the outermost .app they live in. Only apps with a Dock
-    /// presence count, so Siri, dictation, menu bar utilities and command-line tools return nil.
-    private static func userApp(for pid: pid_t) -> (bundleID: String, name: String)? {
-        // Helpers aren't registered with LaunchServices (NSRunningApplication returns nil for, e.g.,
-        // Dia's "Browser Helper (Aperitif)" that records for a Meet tab), so go by executable path.
-        guard let path = executablePath(pid),
-              let range = path.range(of: ".app/") ?? (path.hasSuffix(".app") ? path.range(of: ".app", options: .backwards) : nil)
-        else { return nil }
-        let appURL = URL(fileURLWithPath: String(path[..<range.lowerBound]) + ".app")
-        guard let bundle = Bundle(url: appURL), let id = bundle.bundleIdentifier,
-              NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.activationPolicy == .regular })
-        else { return nil }
+    /// The app behind a process. Helpers (e.g. Dia's "Browser Helper (Aperitif)", which records for
+    /// a Meet tab) resolve to the outermost .app they live in. They aren't registered with
+    /// LaunchServices, so go by executable path. isDockApp excludes Siri, dictation, menu bar utilities.
+    private static func app(for pid: pid_t) -> (bundleID: String, name: String, path: String, isDockApp: Bool)? {
+        guard let path = executablePath(pid), let range = path.range(of: ".app/") else { return nil }
+        let appPath = String(path[..<range.lowerBound]) + ".app"
+        guard let bundle = Bundle(path: appPath), let id = bundle.bundleIdentifier else { return nil }
         let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
             ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-            ?? appURL.deletingPathExtension().lastPathComponent
-        return (id, name)
+            ?? ((appPath as NSString).lastPathComponent as NSString).deletingPathExtension
+        let isDockApp = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .contains { $0.activationPolicy == .regular }
+        return (id, name, appPath, isDockApp)
     }
 
     private static func executablePath(_ pid: pid_t) -> String? {

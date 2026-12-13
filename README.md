@@ -23,8 +23,10 @@ real mic ─► Voxat.app (profile's effect chain) ─► hidden "Voxat Mic Feed
   insert anywhere, open each plugin's own UI.
 - **Live waveform**: raw mic (grey) vs. what apps hear (mint), with a "compare with raw
   mic" switch.
-- **Mic warnings**: the menu bar icon flashes if an app records from another microphone
-  while Voxat is on, or listens to a silent Voxat Mic while it's off.
+- **Menu bar status at a glance**: a flat line when off, a still wave when ready, a mint
+  wave that moves with your voice when an app is listening, and an orange badge if an app
+  records from another mic (or listens while Voxat is off). The panel lists which apps are
+  using Voxat Mic right now.
 - **Test**: record 10 s, then play back the processed and original versions.
 - **Driver install** from inside the app (admin prompt), plus diagnostics (latency,
   clock drift, dropouts).
