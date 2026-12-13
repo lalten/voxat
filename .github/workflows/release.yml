@@ -243,10 +243,14 @@ jobs:
             first_launch="2. First launch: this build isn't notarized, so right-click the app → **Open** (or run \`xattr -dr com.apple.quarantine /Applications/Voxat.app\`)."
           fi
           cat > notes-header.md <<NOTES
-          ### Install
+          <details>
+          <summary>Install</summary>
+
           1. Open the DMG and drag **Voxat** to Applications.
           $first_launch
           3. Click **Install driver** in the app, then pick **Voxat Mic** as your microphone.
+
+          </details>
           NOTES
           { cat build/changes.md; echo; cat notes-header.md; } > notes.md
           assets=("$DMG")
