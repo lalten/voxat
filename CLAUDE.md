@@ -71,6 +71,11 @@ Key facts:
   `tools/record-mic.swift`, switch mid-sentence via `voxat://profile?name=…`, and check the RMS envelope.
   If the user has headphones on, `say` won't reach the mic.
 - `AUAudioUnit.latency` is 0 until the engine starts; `latencyCache` is refreshed in `updateLatency()`.
+- **On-demand mic**: `enabled` (the user's switch, persisted) ≠ `running` (mic open). `AppModel.reconcile()` opens
+  the mic only while enabled *and* `demand`: Voxat Mic in use (driver's `DeviceIsRunningSomewhere`, event-driven;
+  our own feed writes don't count), main window visible (occlusion), menu panel shown, a plugin editor open, or a
+  test recording. Closes 3 s after demand ends. Wake-up from idle to first audio ≈ 0.11 s. So macOS only shows
+  Voxat as recording while an app actually uses Voxat Mic. To test idle: hide the app (`NSRunningApplication.hide()`).
 - Restarts trigger on mic sample-rate change (AirPods switching profile), device loss, and default-input change.
 
 ## Supertone Clear

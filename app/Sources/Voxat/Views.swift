@@ -120,11 +120,11 @@ extension AppModel {
     var statusTitle: String {
         if driverState == .notInstalled || driverState == .notBundled { return "Needs setup" }
         if starting { return "Starting…" }
-        return running ? "Running" : "Stopped"
+        return enabled ? "On" : "Off"
     }
 
     var runningBinding: Binding<Bool> {
-        Binding(get: { self.running }, set: { on in if on != self.running { self.toggle() } })
+        Binding(get: { self.enabled }, set: { self.setEnabled($0) })
     }
 }
 
@@ -387,7 +387,7 @@ struct SidebarStatus: View {
                 if model.running, !watcher.voxatUsers.isEmpty {
                     Text("Live").font(.caption.weight(.medium)).foregroundStyle(mint)
                 } else {
-                    Text(model.running ? "Ready" : model.statusTitle).font(.caption).foregroundStyle(.secondary)
+                    Text(model.enabled && !model.starting ? "Ready" : model.statusTitle).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -402,7 +402,7 @@ struct GeneralPane: View {
 
     private var heroTitle: String {
         if model.starting { return "Starting Voxat…" }
-        if !model.running { return "Voxat is off" }
+        if !model.enabled { return "Voxat is off" }
         return watcher.voxatUsers.isEmpty ? "Voxat is on" : "Voxat is live"
     }
 
@@ -418,7 +418,7 @@ struct GeneralPane: View {
                             InUseByLine(users: watcher.voxatUsers)
                         } else {
                             Text(model.starting ? "Loading your effects."
-                                 : model.running ? "Ready. Pick “Voxat Mic” as the microphone in any app."
+                                 : model.enabled ? "Ready. The mic opens only while an app uses “Voxat Mic”."
                                  : "Turn it on to send your voice to “Voxat Mic”.")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
@@ -980,7 +980,7 @@ struct MenuPanel: View {
             Text("Live in \(ListFormatter.localizedString(byJoining: watcher.voxatUsers.map(\.name)))\(suffix)")
                 .font(.caption.weight(.medium)).foregroundStyle(mint).lineLimit(1)
         } else {
-            Text(model.running ? "Ready\(suffix)" : model.statusTitle)
+            Text(model.enabled && !model.starting ? "Ready\(suffix)" : model.statusTitle)
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -1000,7 +1000,7 @@ struct MenuPanel: View {
             }
             .padding(14)
 
-            if model.running || !watcher.clients.isEmpty {
+            if model.enabled || !watcher.clients.isEmpty {
                 Divider()
                 InUseSection(clients: watcher.clients, running: model.running)
             }

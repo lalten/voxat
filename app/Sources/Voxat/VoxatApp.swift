@@ -12,7 +12,7 @@ struct VoxatApp: App {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @MainActor static weak var shared: AppDelegate?
     private var window: NSWindow?
     private var statusItem: NSStatusItem?
@@ -87,18 +87,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let pop = NSPopover()
         pop.behavior = .transient
+        pop.delegate = self
         let host = NSHostingController(rootView: MenuPanel().environmentObject(AppModel.shared))
         host.sizingOptions = .preferredContentSize
         pop.contentViewController = host
         popover = pop
 
         let model = AppModel.shared
-        iconSubscription = Publishers.CombineLatest4(model.$running, model.$starting, model.$bypassAll,
-                                                     MicWatcher.shared.$clients)
+        iconSubscription = Publishers.CombineLatest4(model.$enabled.combineLatest(model.$running), model.$starting,
+                                                     model.$bypassAll, MicWatcher.shared.$clients)
             .receive(on: RunLoop.main)
-            .sink { [weak self] running, starting, bypass, clients in
+            .sink { [weak self] onRunning, starting, bypass, clients in
                 MainActor.assumeIsolated {
-                    self?.statusInputs = (running, starting, bypass, clients)
+                    self?.statusInputs = (onRunning.0, onRunning.1, starting, bypass, clients)
                     self?.updateStatusIcon()
                 }
             }
@@ -106,8 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Menu bar icon (see StatusGlyph for the visual language)
 
-    private var statusInputs: (running: Bool, starting: Bool, bypass: Bool, clients: [MicWatcher.Client])
-        = (false, true, false, [])
+    private var statusInputs: (enabled: Bool, running: Bool, starting: Bool, bypass: Bool, clients: [MicWatcher.Client])
+        = (false, false, true, false, [])
     private var knownWarningIDs: Set<String> = []
     private var blinkUntil = Date.distantPast
     private var animationTimer: Timer?
@@ -117,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private func updateStatusIcon() {
-        let (running, starting, bypass, clients) = statusInputs
+        let (enabled, running, starting, bypass, clients) = statusInputs
         let warnings = clients.filter { $0.problem != nil }
         let users = clients.filter(\.usesVoxat)
 
@@ -138,8 +139,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         var glyph = StatusGlyph()
-        glyph.shape = !running && !starting ? .flat : bypass ? .raw : .wave
-        glyph.faded = starting && !running
+        // Off = flat; on (mic closed until an app needs it, or open) = wave; live = mint and moving.
+        glyph.shape = !enabled ? .flat : bypass ? .raw : .wave
+        glyph.faded = starting && enabled
         glyph.live = live
         glyph.phase = phase
         glyph.level = smoothedLevel
@@ -153,12 +155,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else if live {
             tip = "Voxat is live in " + ListFormatter.localizedString(byJoining: users.map(\.name))
-        } else if running {
-            tip = "Voxat is on. No app is using Voxat Mic."
+        } else if starting && enabled {
+            tip = "Voxat is starting"
+        } else if enabled {
+            tip = "Voxat is ready. The mic opens when an app uses Voxat Mic."
         } else {
-            tip = starting ? "Voxat is starting" : "Voxat is off"
+            tip = "Voxat is off"
         }
-        let fullTip = bypass && running ? tip + " (bypass: apps hear your raw mic)" : tip
+        let fullTip = bypass && enabled ? tip + " (bypass: apps hear your raw mic)" : tip
 
         guard let button = statusItem?.button else { return }
         if glyph != lastGlyph {
@@ -176,6 +180,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let target = CGFloat(max(0, min(1, (20 * log10(max(out, 1e-5)) + 54) / 44)))
         smoothedLevel += (target - smoothedLevel) * (target > smoothedLevel ? 0.45 : 0.12)
         updateStatusIcon()
+    }
+
+    // The menu bar panel shows live audio too, so it keeps the mic open while shown.
+    func popoverWillShow(_ notification: Notification) {
+        MainActor.assumeIsolated { AppModel.shared.setPreview("panel", visible: true) }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        MainActor.assumeIsolated { AppModel.shared.setPreview("panel", visible: false) }
     }
 
     @objc private func togglePopover(_ sender: Any?) {
@@ -224,6 +237,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.isReleasedWhenClosed = false
             w.center()
             window = w
+            // The mic opens for the live waveform only while the window is actually on screen.
+            NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                                   object: w, queue: .main) { [weak w] _ in
+                MainActor.assumeIsolated {
+                    AppModel.shared.setPreview("window", visible: w?.occlusionState.contains(.visible) == true)
+                }
+            }
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                MainActor.assumeIsolated { AppModel.shared.setPreview("window", visible: false) }
+            }
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

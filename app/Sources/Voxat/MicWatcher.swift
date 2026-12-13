@@ -75,7 +75,7 @@ final class MicWatcher: ObservableObject {
 
     private func scan() -> [Client] {
         let model = MainActor.assumeIsolated { AppModel.shared }
-        let voxatOn = MainActor.assumeIsolated { model.running || model.starting }
+        let voxatOn = MainActor.assumeIsolated { model.enabled }
         guard let voxatMic = AudioDevices.device(uid: AudioDevices.virtualMicUID) else { return [] }
 
         struct Seen { var name: String; var appPath: String?; var isDockApp: Bool; var usesVoxat = false; var other: AudioObjectID? }

@@ -93,6 +93,14 @@ enum AudioDevices {
     }
 
     /// Registers a listener on a property; returns a token to remove it.
+    /// True while any client does I/O on the device (for Voxat Mic: an app is reading it).
+    static func isRunningSomewhere(_ id: AudioObjectID) -> Bool {
+        var addr = address(kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeGlobal)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr && value != 0
+    }
+
     static func listen(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
                        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
                        _ block: @escaping () -> Void) -> () -> Void {

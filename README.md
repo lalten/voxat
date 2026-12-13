@@ -16,6 +16,9 @@ real mic ─► Voxat.app (profile's effect chain) ─► hidden "Voxat Mic Feed
 
 ## Features
 
+- **Mic only when needed**: Voxat opens your microphone only while an app is using Voxat
+  Mic (or Voxat's own window is showing), so macOS doesn't show it as recording all day.
+  Waking up takes about 0.1 s.
 - **Profiles**: each profile saves its effect chain, plugin settings, and on/off state.
   There's always a Default profile. Switch from the menu bar in one click: the new chain
   warms up on live audio alongside the current one, then crossfades in with no gap.

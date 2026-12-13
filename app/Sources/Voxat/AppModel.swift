@@ -39,6 +39,10 @@ final class EffectSlot: Identifiable, ObservableObject {
 final class AppModel: ObservableObject {
     static let shared = AppModel()
 
+    /// The user's switch: Voxat Mic is available. Persisted.
+    @Published private(set) var enabled = UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true
+    /// The real mic is open and the chain is processing. Only while enabled *and* something needs it
+    /// (see `demand`), so macOS doesn't show Voxat as recording all day.
     @Published private(set) var running = false
     @Published private(set) var starting = true
     @Published private(set) var statusMessage: String?
@@ -65,7 +69,7 @@ final class AppModel: ObservableObject {
     private(set) var latencyCache: [String: Double] = [:]
 
     enum TestState: Equatable { case idle, recording, ready, playing(processed: Bool) }
-    @Published private(set) var testState = TestState.idle
+    @Published private(set) var testState = TestState.idle { didSet { if testState != oldValue { reconcile() } } }
     @Published private(set) var testProgress = 0.0
     static let testSeconds = 10.0
     private var testBuffers: (raw: AVAudioPCMBuffer, processed: AVAudioPCMBuffer)?
@@ -100,7 +104,70 @@ final class AppModel: ObservableObject {
     private var micListeners: [() -> Void] = []
     private var restartWork: DispatchWorkItem?
     private var saveTimer: Timer?
-    private var pluginWindows: [UUID: NSWindow] = [:]
+    private var pluginWindows: [UUID: NSWindow] = [:] { didSet { reconcile() } }
+
+    // MARK: - On-demand mic
+
+    /// Some app is reading Voxat Mic (reported by the driver, no polling).
+    private var voxatMicInUse = false
+    private var voxatMicID: AudioObjectID?
+    private var voxatMicListener: (() -> Void)?
+    /// Visible UI that shows live audio: the main window, the menu bar panel.
+    private var previewSources: Set<String> = []
+    private var idleStopWork: DispatchWorkItem?
+    private var profilesLoaded = false
+    /// How long the mic stays open after the last listener leaves (quick rejoins don't restart).
+    private static let idleGrace: TimeInterval = 3
+
+    private var demand: Bool {
+        voxatMicInUse || !previewSources.isEmpty || !pluginWindows.isEmpty || testState == .recording
+    }
+
+    func setEnabled(_ on: Bool) {
+        guard on != enabled else { return }
+        enabled = on
+        UserDefaults.standard.set(on, forKey: "enabled")
+        reconcile()
+    }
+
+    /// The window or panel became visible (open the mic for the live waveform) or hidden.
+    func setPreview(_ source: String, visible: Bool) {
+        if visible { previewSources.insert(source) } else { previewSources.remove(source) }
+        reconcile()
+    }
+
+    /// Opens the mic when enabled and needed; closes it (after a grace period) when not.
+    private func reconcile() {
+        guard profilesLoaded, !driverBusy else { return }
+        idleStopWork?.cancel(); idleStopWork = nil
+        if enabled && demand {
+            if !running { start() }
+        } else if running {
+            if !enabled { stop(); return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.running, !self.demand else { return }
+                self.stop()
+            }
+            idleStopWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleGrace, execute: work)
+        }
+    }
+
+    /// Follows the driver's "Voxat Mic is running somewhere" flag (re-attached if the device changes).
+    private func watchVoxatMic() {
+        let id = AudioDevices.device(uid: AudioDevices.virtualMicUID)
+        guard id != voxatMicID else { return }
+        voxatMicListener?(); voxatMicListener = nil
+        voxatMicID = id
+        guard let id else { voxatMicInUse = false; return }
+        let update = { [weak self] in
+            guard let self else { return }
+            let inUse = AudioDevices.isRunningSomewhere(id)
+            if inUse != self.voxatMicInUse { self.voxatMicInUse = inUse; self.reconcile() }
+        }
+        voxatMicListener = AudioDevices.listen(id, kAudioDevicePropertyDeviceIsRunningSomewhere) { update() }
+        update()
+    }
 
     static let systemDefaultUID = ""
 
@@ -127,7 +194,10 @@ final class AppModel: ObservableObject {
             if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
                 _ = await AVCaptureDevice.requestAccess(for: .audio)
             }
-            start()
+            profilesLoaded = true
+            starting = false
+            watchVoxatMic()
+            reconcile()
         }
     }
 
@@ -139,6 +209,7 @@ final class AppModel: ObservableObject {
 
     private func devicesChanged() {
         refreshDevices()
+        watchVoxatMic()
         if running, resolveMic() != pipelineMicID { scheduleRestart() }
         if !running, statusMessage != nil { scheduleRestart() }   // e.g. driver just appeared
     }
@@ -282,7 +353,9 @@ final class AppModel: ObservableObject {
             }
             driverState = DriverInstaller.state
             refreshDevices()
-            if expectDevice { start() }
+            driverBusy = false
+            watchVoxatMic()
+            reconcile()
         }
     }
 
@@ -295,12 +368,12 @@ final class AppModel: ObservableObject {
         running = false
     }
 
-    func toggle() { running ? stop() : start() }
+    func toggle() { setEnabled(!enabled) }
 
     func restart() {
-        let wasRunning = running || statusMessage != nil
+        let wasRunning = running
         stop()
-        if wasRunning { start() }
+        if wasRunning { start() } else { reconcile() }   // e.g. the driver just appeared
     }
 
     private func scheduleRestart() {
