@@ -44,11 +44,14 @@ Drag to reorder, open each plugin's own UI, and toggle or bypass effects live.
 "Calls", "Streaming", "Podcast": each its own chain. Switch from the menu bar or a hotkey;
 the new chain warms up in the background and crossfades in, with no gap or click.
 
-### Noise removal included
+### Built-in effects
 
-No plugins yet? Voxat ships with [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet),
-an on-device neural noise remover: fans, keyboards and room noise out, your voice kept.
-~40 ms latency, ~2.5% of one core, no account, no cloud.
+No plugins yet? Voxat ships with its own:
+
+- **Noise Removal**: [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet), an on-device neural
+  noise remover. Fans, keyboards and room noise out, your voice kept. ~40 ms, ~2.5% of one core, no cloud.
+- **Gain**: louder or quieter, ±24 dB.
+- **Limiter**: a look-ahead peak limiter (1.5 ms) that keeps loud moments from clipping.
 
 ### Hear what your chain does
 

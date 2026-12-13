@@ -211,7 +211,7 @@ final class AppModel: ObservableObject {
     private init() {
         micUID = UserDefaults.standard.string(forKey: "micUID") ?? Self.systemDefaultUID
         refreshDevices()
-        NoiseRemoval.register()
+        BuiltIn.register()
         availableEffects = Self.scanEffects()
 
         let sys = AudioObjectID(kAudioObjectSystemObject)

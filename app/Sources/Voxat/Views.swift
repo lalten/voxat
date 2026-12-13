@@ -770,7 +770,7 @@ struct EffectCard: View {
         let active = model.isActive(profileID)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
-                SettingsIcon(symbol: "waveform", color: cfg.bypassed ? .gray : .teal, size: 28)
+                SettingsIcon(symbol: BuiltIn.symbol(name: cfg.name, maker: cfg.maker), color: cfg.bypassed ? .gray : .teal, size: 28)
                 Spacer()
                 Toggle("", isOn: Binding(get: { !cfg.bypassed }, set: { model.setBypass(cfg.id, in: profileID, !$0) }))
                     .toggleStyle(.switch).labelsHidden().controlSize(.mini)
