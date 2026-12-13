@@ -680,7 +680,7 @@ struct FlowEndpoint: View {
                 .overlay(Circle().strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
             Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
         }
-        .frame(width: 84)
+        .frame(width: 76)
     }
 }
 
@@ -695,29 +695,34 @@ struct FlowConnector: View {
     var body: some View {
         ZStack {
             Rectangle()
-                .fill(LinearGradient(colors: [.primary.opacity(0.12), .primary.opacity(0.28)], startPoint: .leading, endPoint: .trailing))
+                .fill(LinearGradient(colors: [.primary.opacity(0.22), .primary.opacity(0.45)], startPoint: .leading, endPoint: .trailing))
                 .frame(height: 2)
-            Image(systemName: "chevron.compact.right")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.primary.opacity(0.3))
-                .offset(x: emphasize ? 52 : 18)
-            AddEffectMenu(profileID: profileID, position: insertAt) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(hover.hovering || emphasize ? Color.white : Color.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(hover.hovering || emphasize ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.background)))
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .heavy))
+                .foregroundStyle(.primary.opacity(0.6))
+                .offset(x: emphasize ? 64 : 20)
+            // The circle is drawn here, not in the menu label: borderless menus drop label backgrounds.
+            ZStack {
+                Circle().fill(.background)    // hides the line behind it
+                Circle().fill(hover.hovering || emphasize ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.16)))
+                Circle().strokeBorder(Color.primary.opacity(hover.hovering || emphasize ? 0 : 0.22), lineWidth: 1)
+                AddEffectMenu(profileID: profileID, position: insertAt) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(hover.hovering || emphasize ? Color.white : Color.primary.opacity(0.85))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
+                }
             }
+            .frame(width: 24, height: 24)
+            .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
             .help("Insert an effect here")
-            .opacity(hover.hovering || emphasize ? 1 : 0.75)
             .offset(x: emphasize ? -10 : 0)
             if emphasize {
                 Text("Add an effect").font(.caption).foregroundStyle(.secondary).offset(x: -10, y: 22)
             }
         }
-        .frame(width: emphasize ? 140 : 56, height: 46)
+        .frame(width: emphasize ? 140 : 48, height: 46)
         .padding(.bottom, 22)   // align with endpoint circles, above their labels
         .contentShape(Rectangle())
         .onHover { hover.hovering = $0 }
@@ -794,7 +799,7 @@ struct EffectCard: View {
             }
         }
         .padding(12)
-        .frame(width: 176)
+        .frame(width: 160)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color.primary.opacity(0.06))
