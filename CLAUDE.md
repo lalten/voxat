@@ -28,7 +28,10 @@ pkill -x Voxat; open build/Voxat.app      # relaunch after every build
   The menu bar popover can't be captured (needs a real click).
 - `swift tools/record-mic.swift 6`: records what apps hear from Voxat Mic and reports exact-zero gaps.
   Clear outputs true silence between words with smooth fades. Only abrupt cuts are pipeline dropouts.
-- Drive the app via URL: `open 'voxat://profile?name=Default'`, `voxat://toggle`, `voxat://bypass`, `voxat://menu`.
+- Drive the app via URL: `open 'voxat://profile?name=Default'`, `voxat://toggle`, `voxat://bypass`, `voxat://menu`, `voxat://test` (records a 10 s test take).
+- Test-pane diff with real noise: `afplay -v 0.35 noise.wav &` (pink noise) plus `say …` while `voxat://test` records.
+  `TestAnalysis` aligns the takes by cross-correlating 1 ms envelopes (the shown latency includes buffering, the
+  recording doesn't), then reports background/voice dB change from the original's quietest 25% / loudest 15%.
 - The menu bar panel: `open voxat://menu`, then `swift tools/screenshot.swift /tmp/m.png --menu`.
 - Mic warnings: `osascript -e 'tell application "QuickTime Player" to new audio recording'` makes a Dock app record
   from the default input. Command-line recorders don't count (they're not apps). Quit QuickTime afterwards.

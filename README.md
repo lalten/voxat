@@ -30,7 +30,9 @@ real mic ─► Voxat.app (profile's effect chain) ─► hidden "Voxat Mic Feed
   wave that moves with your voice when an app is listening, and an orange badge if an app
   records from another mic (or listens while Voxat is off). The panel lists which apps are
   using Voxat Mic right now.
-- **Test**: record 10 s, then play back the processed and original versions.
+- **Test with an audio diff**: record 10 s and see both takes on one timeline (mint =
+  kept, coral = removed), with how much the background dropped and whether your voice
+  changed. Play with an instant, in-sync A/B switch between processed and original.
 - **Driver install** from inside the app (admin prompt), plus diagnostics (latency,
   clock drift, dropouts).
 - **URL scheme** for hotkeys/Shortcuts/Raycast:

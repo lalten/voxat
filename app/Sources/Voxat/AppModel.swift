@@ -68,13 +68,21 @@ final class AppModel: ObservableObject {
     /// Last known latency per plugin type, so inactive profiles can show it too.
     private(set) var latencyCache: [String: Double] = [:]
 
-    enum TestState: Equatable { case idle, recording, ready, playing(processed: Bool) }
+    enum TestState: Equatable { case idle, recording, ready, playing }
     @Published private(set) var testState = TestState.idle { didSet { if testState != oldValue { reconcile() } } }
     @Published private(set) var testProgress = 0.0
+    /// Which take you hear. Both play in sync, so switching mid-sentence is an instant A/B.
+    @Published var testListenProcessed = true { didSet { applyListenVolumes() } }
+    /// Playback position, 0...1.
+    @Published private(set) var testPlayhead = 0.0
+    @Published private(set) var testAnalysis: TestAnalysis?
     static let testSeconds = 10.0
     private var testBuffers: (raw: AVAudioPCMBuffer, processed: AVAudioPCMBuffer)?
     private var playerEngine: AVAudioEngine?
-    private var player: AVAudioPlayerNode?
+    private var rawPlayer: AVAudioPlayerNode?
+    private var processedPlayer: AVAudioPlayerNode?
+    private var playStartFrame: AVAudioFramePosition = 0
+    private var playheadTimer: Timer?
     private var playToken = 0
     private var testTimer: Timer?
     @Published var micUID: String {
@@ -257,6 +265,8 @@ final class AppModel: ObservableObject {
     // MARK: - Test recording
 
     func startTest() {
+        guard enabled else { return }
+        if !running { start() }   // a recording is demand of its own (testState == .recording keeps it open)
         guard running else { return }
         stopPlayback()
         pipeline.startTestRecording(seconds: Self.testSeconds)
@@ -273,32 +283,46 @@ final class AppModel: ObservableObject {
         guard !pipeline.isTestRecording else { return }
         testTimer?.invalidate()
         testTimer = nil
-        testBuffers = pipeline.takeTestRecording()
-        if testBuffers != nil {
-            play(processed: true)
-        } else {
-            testState = .idle
-        }
+        finishTest()
+        if testBuffers != nil { playTest(from: 0) }
     }
 
     func cancelTest() {
         pipeline.cancelTestRecording()
         testTimer?.invalidate()
         testTimer = nil
-        testBuffers = pipeline.takeTestRecording()
+        finishTest()
+    }
+
+    /// Aligns the takes and builds the diff.
+    private func finishTest() {
+        if let bufs = pipeline.takeTestRecording() {
+            let aligned = TestAnalysis.align(raw: bufs.raw, processed: bufs.processed)
+            testBuffers = aligned
+            testAnalysis = TestAnalysis.analyze(raw: aligned.raw, processed: aligned.processed)
+            testPlayhead = 0
+            testListenProcessed = true
+        }
         testState = testBuffers == nil ? .idle : .ready
     }
 
     var hasTestRecording: Bool { testBuffers != nil }
 
-    func play(processed: Bool) {
-        guard let bufs = testBuffers else { return }
+    /// Plays both takes in sync from `fraction` (or the current playhead); you hear one of them.
+    func playTest(from fraction: Double? = nil) {
+        guard let bufs = testBuffers, bufs.raw.frameLength > 0 else { return }
         stopPlayback()
-        let buffer = processed ? bufs.processed : bufs.raw
+        let total = AVAudioFramePosition(bufs.raw.frameLength)
+        var startFraction = fraction ?? testPlayhead
+        if startFraction >= 0.995 { startFraction = 0 }
+        let start = AVAudioFramePosition(startFraction * Double(total))
+
         let engine = AVAudioEngine()
-        let node = AVAudioPlayerNode()
-        engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
+        let rawNode = AVAudioPlayerNode(), procNode = AVAudioPlayerNode()
+        for node in [rawNode, procNode] {
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: bufs.raw.format)
+        }
         do {
             try engine.start()
         } catch {
@@ -307,25 +331,70 @@ final class AppModel: ObservableObject {
         }
         playToken += 1
         let token = playToken
-        node.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
+        rawNode.scheduleBuffer(Self.slice(bufs.raw, from: start), at: nil)
+        procNode.scheduleBuffer(Self.slice(bufs.processed, from: start), at: nil, options: [],
+                                completionCallbackType: .dataPlayedBack) { _ in
             Task { @MainActor in
                 let model = AppModel.shared
-                if model.playToken == token { model.stopPlayback() }
+                guard model.playToken == token else { return }
+                model.stopPlayback()
+                model.testPlayhead = 0
             }
         }
-        node.play()
+        // Same start time for both, so they stay sample-aligned.
+        let when = AVAudioTime(hostTime: mach_absolute_time() + AVAudioTime.hostTime(forSeconds: 0.05))
+        rawNode.play(at: when)
+        procNode.play(at: when)
+
         playerEngine = engine
-        player = node
-        testState = .playing(processed: processed)
+        rawPlayer = rawNode
+        processedPlayer = procNode
+        playStartFrame = start
+        applyListenVolumes()
+        testState = .playing
+        playheadTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
+            MainActor.assumeIsolated { AppModel.shared.updatePlayhead() }
+        }
     }
 
+    func toggleTestPlayback() {
+        testState == .playing ? stopPlayback() : playTest()
+    }
+
+    /// Click on the diff: jump there (keeps playing if it was).
+    func seekTest(to fraction: Double) {
+        let f = max(0, min(1, fraction))
+        if testState == .playing { playTest(from: f) } else { testPlayhead = f }
+    }
+
+    private func updatePlayhead() {
+        guard let node = processedPlayer, let bufs = testBuffers,
+              let nodeTime = node.lastRenderTime, let t = node.playerTime(forNodeTime: nodeTime) else { return }
+        let total = Double(bufs.raw.frameLength)
+        testPlayhead = max(0, min(1, Double(playStartFrame + t.sampleTime) / total))
+    }
+
+    private func applyListenVolumes() {
+        rawPlayer?.volume = testListenProcessed ? 0 : 1
+        processedPlayer?.volume = testListenProcessed ? 1 : 0
+    }
+
+    private static func slice(_ buffer: AVAudioPCMBuffer, from start: AVAudioFramePosition) -> AVAudioPCMBuffer {
+        let count = max(0, Int(buffer.frameLength) - Int(start))
+        let out = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: AVAudioFrameCount(max(count, 1)))!
+        out.frameLength = AVAudioFrameCount(count)
+        if count > 0 { out.floatChannelData![0].update(from: buffer.floatChannelData![0] + Int(start), count: count) }
+        return out
+    }
+
+    /// Stops playback, keeping the playhead where it was.
     func stopPlayback() {
         playToken += 1
-        player?.stop()
+        playheadTimer?.invalidate(); playheadTimer = nil
+        rawPlayer?.stop(); processedPlayer?.stop()
         playerEngine?.stop()
-        player = nil
-        playerEngine = nil
-        if case .playing = testState { testState = .ready }
+        rawPlayer = nil; processedPlayer = nil; playerEngine = nil
+        if testState == .playing { testState = .ready }
     }
 
     // MARK: - Driver

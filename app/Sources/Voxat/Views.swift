@@ -844,7 +844,7 @@ struct TestPane: View {
                 HStack(spacing: 12) {
                     SettingsIcon(symbol: "record.circle", color: .red, size: 32)
                     RowLabel("Record a sample",
-                             "Talk for \(Int(AppModel.testSeconds)) seconds, then hear exactly what apps receive. Use headphones.")
+                             "Talk for \(Int(AppModel.testSeconds)) seconds, then compare what apps hear with your raw mic. Use headphones.")
                     Spacer()
                     switch model.testState {
                     case .recording:
@@ -852,50 +852,173 @@ struct TestPane: View {
                     default:
                         Button(model.hasTestRecording ? "Record Again" : "Record") { model.startTest() }
                             .buttonStyle(.borderedProminent)
-                            .disabled(!model.running)
+                            .disabled(!model.enabled)
                     }
                 }
                 if model.testState == .recording {
-                    ProgressView(value: model.testProgress) {
-                        Text("Recording… \(Int((1 - model.testProgress) * AppModel.testSeconds + 0.99))s left")
-                            .font(.callout).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        LiveWaveform(active: true).frame(height: 64)
+                        ProgressView(value: model.testProgress) {
+                            Text("Recording… \(Int((1 - model.testProgress) * AppModel.testSeconds + 0.99))s left")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        .tint(.red)
                     }
-                    .tint(.red)
                 }
             }
 
-            if model.hasTestRecording && model.testState != .recording {
-                Section("Playback") {
-                    playRow("Processed", "What meeting apps hear.", processed: true)
-                    playRow("Original", "Your raw microphone.", processed: false)
+            if let analysis = model.testAnalysis, model.hasTestRecording, model.testState != .recording {
+                Section {
+                    AudioDiffCard(analysis: analysis)
+                } header: {
+                    Text("Result")
+                } footer: {
+                    Text("Click the waveform to jump. Switch between Processed and Original while it plays to compare the same moment.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
 
-            if !model.running {
+            if !model.enabled {
                 Section {
                     Text("Turn Voxat on to record a sample.").foregroundStyle(.secondary)
                 }
             }
         }
     }
+}
 
-    private func playRow(_ title: String, _ subtitle: String, processed: Bool) -> some View {
-        let active = model.testState == .playing(processed: processed)
-        return LabeledContent {
-            Button {
-                active ? model.stopPlayback() : model.play(processed: processed)
-            } label: {
-                Label(active ? "Stop" : "Play", systemImage: active ? "stop.fill" : "play.fill")
-                    .frame(minWidth: 56)
+let coral = Color(red: 1.0, green: 0.42, blue: 0.38)
+
+/// The audio diff: original and processed on one timeline. Mint is what reaches apps;
+/// coral is the original showing through where it was removed.
+struct AudioDiffCard: View {
+    let analysis: TestAnalysis
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                legend(mint, "Kept")
+                legend(coral, "Removed")
+                Spacer()
+                if analysis.hasSpeech {
+                    stat("Background", analysis.backgroundChange, removedText: "Removed")
+                    stat("Voice", analysis.voiceChange, removedText: "Muted")
+                } else {
+                    Text("No speech detected. Try talking during the recording.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: active ? "speaker.wave.2.fill" : "speaker.fill")
-                    .foregroundStyle(active ? Color.accentColor : .secondary)
-                    .frame(width: 18)
-                RowLabel(title, subtitle)
+
+            AudioDiffView(analysis: analysis, playhead: model.testPlayhead,
+                          listenProcessed: model.testListenProcessed) { model.seekTest(to: $0) }
+                .frame(height: 120)
+
+            HStack(spacing: 12) {
+                Button { model.toggleTestPlayback() } label: {
+                    Image(systemName: model.testState == .playing ? "pause.fill" : "play.fill")
+                        .font(.title3)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.space, modifiers: [])
+
+                Picker("Listen to", selection: $model.testListenProcessed) {
+                    Text("Processed").tag(true)
+                    Text("Original").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+
+                Spacer()
+                Text("\(time(model.testPlayhead * analysis.duration)) / \(time(analysis.duration))")
+                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             }
         }
+        .padding(.vertical, 4)
+    }
+
+    private func legend(_ color: Color, _ title: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func stat(_ title: String, _ change: Double?, removedText: String) -> some View {
+        let text: String
+        if let change {
+            let rounded = Int(change.rounded())
+            text = rounded == 0 ? "±0 dB" : String(format: "%+d dB", rounded).replacingOccurrences(of: "-", with: "−")
+        } else {
+            text = removedText
+        }
+        return HStack(spacing: 4) {
+            Text(title).foregroundStyle(.secondary)
+            Text(text).fontWeight(.semibold).monospacedDigit()
+        }
+        .font(.caption)
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
+    }
+
+    private func time(_ seconds: Double) -> String {
+        let s = max(0, seconds)
+        return String(format: "%d:%04.1f", Int(s) / 60, s.truncatingRemainder(dividingBy: 60))
+    }
+}
+
+struct AudioDiffView: View {
+    let analysis: TestAnalysis
+    let playhead: Double
+    let listenProcessed: Bool
+    let seek: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            Canvas { ctx, size in
+                let n = analysis.rawPeaks.count
+                guard n > 0 else { return }
+                let step = size.width / CGFloat(n)
+                let barW = max(1.5, step * 0.55)
+                let mid = size.height / 2
+                let half = size.height / 2 - 2
+                let playX = CGFloat(playhead) * size.width
+
+                // Centre line.
+                ctx.fill(Path(CGRect(x: 0, y: mid - 0.25, width: size.width, height: 0.5)),
+                         with: .color(.primary.opacity(0.12)))
+
+                for i in 0..<n {
+                    let x = CGFloat(i) * step + (step - barW) / 2
+                    let played = x < playX
+                    let r = CGFloat(analysis.rawPeaks[i]), p = CGFloat(analysis.processedPeaks[i])
+                    // Original behind (coral where it was removed), processed in front (mint).
+                    let rh = max(0.5, r * half), ph = p * half
+                    ctx.fill(Path(roundedRect: CGRect(x: x, y: mid - rh, width: barW, height: rh * 2), cornerRadius: barW / 2),
+                             with: .color(coral.opacity((listenProcessed ? 0.8 : 1) * (played ? 1 : 0.8))))
+                    if ph > 0.3 {
+                        ctx.fill(Path(roundedRect: CGRect(x: x, y: mid - ph, width: barW, height: ph * 2), cornerRadius: barW / 2),
+                                 with: .color(mint.opacity((listenProcessed ? 1 : 0.5) * (played ? 1 : 0.75))))
+                    }
+                }
+
+                // Playhead.
+                if playhead > 0 {
+                    ctx.fill(Path(roundedRect: CGRect(x: playX - 1, y: 0, width: 2, height: size.height), cornerRadius: 1),
+                             with: .color(.primary.opacity(0.85)))
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                seek(Double(v.location.x / max(1, geo.size.width)))
+            })
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.18)))
     }
 }
 

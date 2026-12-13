@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     /// voxat://profile?name=Calls  (or ?id=<uuid>) switches profiles; voxat://toggle, voxat://bypass;
-    /// voxat://menu opens the menu bar panel.
+    /// voxat://menu opens the menu bar panel; voxat://test records a 10 s test sample.
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
             let model = AppModel.shared
@@ -97,6 +97,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     model.toggle()
                 case "bypass":
                     model.bypassAll.toggle()
+                case "test":
+                    UIState.shared.selection = .pane(.test)
+                    showWindow()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { AppModel.shared.startTest() }
                 case "menu":
                     if popover?.isShown != true { togglePopover(nil) }
                 default:
