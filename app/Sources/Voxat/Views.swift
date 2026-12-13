@@ -730,29 +730,17 @@ struct FlowConnector: View {
 }
 
 struct AddEffectMenu<Label: View>: View {
-    @EnvironmentObject var model: AppModel
     let profileID: UUID
     let position: Int
     @ViewBuilder let label: () -> Label
+    @StateObject private var popover = PopoverState()
 
     var body: some View {
-        let groups = Dictionary(grouping: model.availableEffects, by: \.manufacturer)
-        let rank = { (m: String) in m == NoiseRemoval.maker ? 0 : m == "Apple" ? 2 : 1 }
-        let makers = groups.keys.sorted { (rank($0), $0) < (rank($1), $1) }
-        Menu {
-            ForEach(makers, id: \.self) { maker in
-                Section(maker) {
-                    ForEach(groups[maker]!) { info in
-                        Button(info.name) { model.addEffect(info, to: profileID, at: position) }
-                    }
-                }
+        Button { popover.shown.toggle() } label: { label() }
+            .buttonStyle(.plain)
+            .popover(isPresented: $popover.shown, arrowEdge: .bottom) {
+                EffectPicker(profileID: profileID, position: position) { popover.shown = false }
             }
-        } label: {
-            label()
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
     }
 }
 
@@ -1206,6 +1194,10 @@ struct MenuPanel: View {
 
 final class HoverState: ObservableObject {
     @Published var hovering = false
+}
+
+final class PopoverState: ObservableObject {
+    @Published var shown = false
 }
 
 /// A menu-style row with a hover highlight.
