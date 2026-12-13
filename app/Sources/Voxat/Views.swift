@@ -963,14 +963,14 @@ struct EffectCard: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(dropTarget.hovering ? Color.accentColor : Color.primary.opacity(0.09),
-                              lineWidth: dropTarget.hovering ? 2 : 0.5)
+                .strokeBorder(showsDrop ? Color.accentColor : Color.primary.opacity(0.09),
+                              lineWidth: showsDrop ? 2 : 0.5)
         )
         .opacity(cfg.bypassed && !broken ? 0.6 : 1)
-        .scaleEffect(dropTarget.hovering ? 0.96 : 1)
+        .scaleEffect(showsDrop ? 0.96 : 1)
         // Where the dragged card will land: an accent bar in the gap before or after this one.
         .overlay(alignment: landsAfter ? .trailing : .leading) {
-            if dropTarget.hovering {
+            if showsDrop {
                 Capsule().fill(Color.accentColor)
                     .frame(width: 4)
                     .padding(.vertical, 8)
@@ -979,7 +979,7 @@ struct EffectCard: View {
                     .transition(.opacity)
             }
         }
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: dropTarget.hovering)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: showsDrop)
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .modifier(CardDrag(cfg: cfg, enabled: count > 1))   // nothing to reorder with a single effect
         .dropDestination(for: String.self) { items, _ in
@@ -991,6 +991,9 @@ struct EffectCard: View {
             return true
         } isTargeted: { dropTarget.hovering = $0 }
     }
+
+    /// Hovering a card over its own spot isn't a move, so no indicator.
+    private var showsDrop: Bool { dropTarget.hovering && UIState.shared.draggingEffect != cfg.id }
 
     /// A card dragged from the left lands after this one (moveEffect inserts at this index).
     private var landsAfter: Bool {
