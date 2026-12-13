@@ -6,8 +6,8 @@
 
 **Your plugins, on your mic, in every app.**
 
-A plugin rack for your Mac's microphone. Built-in noise removal, your own Audio Units,
-and one virtual mic, **Voxat Mic**, that works in Zoom, Meet, Discord, OBS and everything else.
+A plugin rack for your Mac's microphone. Chain any Audio Unit (EQ, compressor, de-esser,
+noise removal) and use the result as **Voxat Mic** in Zoom, Meet, Discord, OBS and everything else.
 
 [![macOS 15+](https://img.shields.io/badge/macOS-15%2B-111?logo=apple&logoColor=white)](#install)
 [![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-native-111)](#install)
@@ -23,33 +23,37 @@ and one virtual mic, **Voxat Mic**, that works in Zoom, Meet, Discord, OBS and e
 
 ## Why
 
-Krisp-style noise removal without the subscription, plus the plugins you already own,
-chained the way you want, on every call.
+Apps give you one mic and maybe a noise toggle. Voxat gives you a signal chain:
+the plugins you already own, in the order you want, on every app, switchable per situation.
 
 ```
-mic ─► Voxat (noise removal → EQ → compressor → …) ─► Voxat Mic ─► your apps
+mic ─► Voxat (any Audio Units, in any order) ─► Voxat Mic ─► your apps
 ```
 
 ## Features
 
-### Noise removal, built in
+### Any plugin, in a signal flow
 
-[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) runs on-device at full 48 kHz:
-fans, keyboards, traffic and room noise out, your voice untouched. **~40 ms** of latency,
-**~2.5%** of one core. No account, no cloud.
-
-### Your plugins, in a signal flow
-
-Chain any Audio Unit: Supertone Clear, EQs, compressors. Drag to reorder, open each
-plugin's own UI, and save chains as profiles. Switching profiles crossfades, with no gap.
+Chain any Audio Unit you have installed (Supertone Clear, Apple's EQs and dynamics, and more).
+Drag to reorder, open each plugin's own UI, and toggle or bypass effects live.
 
 <p align="center"><img src="docs/images/profile.png" width="860" alt="Signal flow: Microphone → Clear → AUNBandEQ → Voxat Mic"></p>
 
-### See exactly what it removes
+### Profiles for every situation
 
-Record 10 seconds and get an audio diff: **mint** is what's kept, **coral** is what's
-removed, with the measured change for background and voice. A/B the same moment with
-one click.
+"Calls", "Streaming", "Podcast": each its own chain. Switch from the menu bar or a hotkey;
+the new chain warms up in the background and crossfades in, with no gap or click.
+
+### Noise removal included
+
+No plugins yet? Voxat ships with [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet),
+an on-device neural noise remover: fans, keyboards and room noise out, your voice kept.
+~40 ms latency, ~2.5% of one core, no account, no cloud.
+
+### Hear what your chain does
+
+Record 10 seconds and get an audio diff of raw vs processed: **mint** is what's kept,
+**coral** is what's removed, with the measured change for background and voice. A/B the same moment with one click.
 
 <p align="center"><img src="docs/images/test.png" width="860" alt="Test pane: audio diff of processed vs original, Background −13 dB, Voice −2 dB"></p>
 
