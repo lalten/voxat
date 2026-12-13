@@ -55,6 +55,8 @@ final class Pipeline: @unchecked Sendable {
     // Two engine slots so a new profile can warm up and crossfade in while the current one plays.
     private var engines: [AVAudioEngine?] = [nil, nil]
     private var slotEffects: [[AVAudioUnit]] = [[], []]
+    /// A hidden pass-through meter after each effect, per slot (same order as the effects).
+    private var slotMeters: [[MeterKernel]] = [[], []]
     private var render0: AVAudioEngineManualRenderingBlock?
     private var render1: AVAudioEngineManualRenderingBlock?
     private let processingEnabled = Atomic<Bool>(false)
@@ -159,6 +161,11 @@ final class Pipeline: @unchecked Sendable {
         bufferLatency + effects.filter { !$0.auAudioUnit.shouldBypassEffect }.reduce(0) { $0 + $1.auAudioUnit.latency }
     }
 
+    /// Main thread: each effect's output peak since the last call, for the chain apps hear.
+    func takeEffectPeaks() -> [Float] {
+        slotMeters[current.load(ordering: .relaxed)].map { $0.take() }
+    }
+
     // MARK: - Engine
 
     private func buildEngine(effects: [AVAudioUnit], slot: Int) throws {
@@ -177,16 +184,25 @@ final class Pipeline: @unchecked Sendable {
         }
         e.attach(src)
         var prev: AVAudioNode = src
+        var meters: [MeterKernel] = []
         for fx in effects {
             e.attach(fx)
             e.connect(prev, to: fx, format: fmt)
             prev = fx
+            let meter = AVAudioUnitEffect(audioComponentDescription: BuiltIn.meterDesc)
+            if let k = (meter.auAudioUnit as? MeterUnit)?.kernel as? MeterKernel {
+                e.attach(meter)
+                e.connect(prev, to: meter, format: fmt)
+                prev = meter
+                meters.append(k)
+            }
         }
         e.connect(prev, to: e.mainMixerNode, format: fmt)
         try e.start()
 
         engines[slot] = e
         slotEffects[slot] = effects
+        slotMeters[slot] = meters.count == effects.count ? meters : []
         if slot == 0 { render0 = e.manualRenderingBlock } else { render1 = e.manualRenderingBlock }
     }
 
@@ -198,6 +214,7 @@ final class Pipeline: @unchecked Sendable {
             for fx in slotEffects[slot] where fx.engine === e { e.detach(fx) }
         }
         slotEffects[slot] = []
+        slotMeters[slot] = []
         engines[slot] = nil
     }
 

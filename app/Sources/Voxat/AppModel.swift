@@ -529,7 +529,9 @@ final class AppModel: ObservableObject {
     static func scanEffects() -> [EffectInfo] {
         let desc = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: 0,
                                              componentManufacturer: 0, componentFlags: 0, componentFlagsMask: 0)
+        let meter = ComponentKey.make(BuiltIn.meterDesc)
         return AVAudioUnitComponentManager.shared().components(matching: desc)
+            .filter { ComponentKey.make($0.audioComponentDescription) != meter }
             .map(EffectInfo.init)
             .sorted { (rank($0), $0.manufacturer, $0.name) < (rank($1), $1.manufacturer, $1.name) }
     }

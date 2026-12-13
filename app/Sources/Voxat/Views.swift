@@ -142,6 +142,8 @@ final class MeterModel: ObservableObject {
     /// Rolling level history (0...1, newest last) for the live waveform.
     @Published private(set) var inHistory = [Float](repeating: 0, count: MeterModel.historyLength)
     @Published private(set) var outHistory = [Float](repeating: 0, count: MeterModel.historyLength)
+    /// Output peak of each effect in the running chain (linear, with a falling hold).
+    @Published private(set) var effectLevels: [Float] = []
     static let historyLength = 150
     private var timer: Timer?
 
@@ -161,10 +163,37 @@ final class MeterModel: ObservableObject {
         let newIn = max(i, inLevel * 0.82), newOut = max(o, outLevel * 0.82)
         if abs(newIn - inLevel) > 1e-4 { inLevel = newIn }
         if abs(newOut - outLevel) > 1e-4 { outLevel = newOut }
+        let peaks = p.takeEffectPeaks()
+        let levels = peaks.enumerated().map { i, v in max(v, (i < effectLevels.count ? effectLevels[i] : 0) * 0.82) }
+        if levels.count != effectLevels.count || zip(levels, effectLevels).contains(where: { abs($0 - $1) > 1e-4 }) {
+            effectLevels = levels
+        }
         bufferMs = p.bufferedMs.value
         driftPPM = p.correctionPPM.value
         let u = p.underruns.load(ordering: .relaxed)
         if u != underruns { underruns = u }
+    }
+}
+
+/// Slim output meter on an effect card: −60…0 dBFS, mint → orange (−6) → red (−1).
+struct CardMeter: View {
+    let index: Int?
+    @ObservedObject private var meters = MeterModel.shared
+
+    var body: some View {
+        let v = index.flatMap { $0 < meters.effectLevels.count ? meters.effectLevels[$0] : nil } ?? 0
+        let db = 20 * log10(max(v, 1e-6))
+        let fill = CGFloat(max(0, min(1, (db + 60) / 60)))
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.08))
+                Capsule()
+                    .fill(db > -1 ? Color.red : db > -6 ? Color.orange : mint)
+                    .frame(width: g.size.width * fill)
+            }
+        }
+        .frame(height: 4)
+        .help(index == nil ? "Level (when this profile is active)" : "Output level")
     }
 }
 
@@ -780,6 +809,7 @@ struct EffectCard: View {
                 Text(cfg.name).font(.body.weight(.semibold)).lineLimit(1)
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
             }
+            CardMeter(index: active ? index : nil)
             HStack(spacing: 6) {
                 Button("Edit") { model.editEffect(cfg.id) }
                     .controlSize(.small)
@@ -1109,11 +1139,12 @@ struct MenuPanel: View {
         let profile = model.profiles.first { $0.id == model.activeProfileID }?.name
         let suffix = profile.map { " · \($0)" } ?? ""
         if model.running, !watcher.voxatUsers.isEmpty {
-            Text("Live in \(ListFormatter.localizedString(byJoining: watcher.voxatUsers.map(\.name)))\(suffix)")
+            // The apps are listed right below under "In use"; naming them here got truncated.
+            Text("Live\(suffix)")
                 .font(.caption.weight(.medium)).foregroundStyle(mint).lineLimit(1)
         } else {
             Text(model.enabled && !model.starting ? "Ready\(suffix)" : model.statusTitle)
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 

@@ -14,6 +14,10 @@ enum BuiltIn {
     static let limiterDesc = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: fourCC("lmtr"),
                                                        componentManufacturer: fourCC("Voxt"), componentFlags: 0, componentFlagsMask: 0)
 
+    /// Internal: the pipeline puts one after each effect to meter it. Hidden from the picker.
+    static let meterDesc = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: fourCC("metr"),
+                                                     componentManufacturer: fourCC("Voxt"), componentFlags: 0, componentFlagsMask: 0)
+
     private static var registered = false
     static func register() {
         guard !registered else { return }
@@ -21,6 +25,7 @@ enum BuiltIn {
         NoiseRemoval.register()
         AUAudioUnit.registerSubclass(GainUnit.self, as: gainDesc, name: "\(NoiseRemoval.maker): Gain", version: 1)
         AUAudioUnit.registerSubclass(LimiterUnit.self, as: limiterDesc, name: "\(NoiseRemoval.maker): Limiter", version: 1)
+        AUAudioUnit.registerSubclass(MeterUnit.self, as: meterDesc, name: "\(NoiseRemoval.maker): Meter", version: 1)
     }
 
     /// Icon for an effect card / picker row.
@@ -268,6 +273,30 @@ final class LimiterKernel: SimpleKernel {
     }
 
     deinit { delay.deallocate() }
+}
+
+// MARK: - Meter (internal)
+
+final class MeterUnit: SimpleUnit {
+    override class func make() -> (SimpleKernel, [AUParameter]) { (MeterKernel(), []) }
+}
+
+final class MeterKernel: SimpleKernel {
+    private let peak = AtomicFloat()
+    var latency: TimeInterval { 0 }
+    func prepare(rate: Double, maxFrames: Int) {}
+    func set(_ a: AUParameterAddress, _ v: Float) {}
+    func get(_ a: AUParameterAddress) -> Float { 0 }
+
+    func process(_ src: UnsafePointer<Float>, _ dst: UnsafeMutablePointer<Float>, _ n: Int, bypass: Bool) {
+        var m: Float = 0
+        for i in 0..<n { m = max(m, abs(src[i])) }
+        if src != UnsafePointer(dst) { dst.update(from: src, count: n) }
+        if m > peak.value { peak.value = m }
+    }
+
+    /// Main thread: peak since the last call.
+    func take() -> Float { let v = peak.value; peak.value = 0; return v }
 }
 
 // MARK: - Editors

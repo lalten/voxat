@@ -35,7 +35,7 @@ mic ─► Voxat (any Audio Units, in any order) ─► Voxat Mic ─► your ap
 ### Any plugin, in a signal flow
 
 Chain any Audio Unit you have installed (Supertone Clear, Apple's EQs and dynamics, and more).
-Drag to reorder, open each plugin's own UI, and toggle or bypass effects live.
+Drag to reorder, open each plugin's own UI, toggle effects live, and watch each one's output level on its card.
 
 <p align="center"><img src="docs/images/profile.png" width="860" alt="Signal flow: Microphone → Clear → AUNBandEQ → Voxat Mic"></p>
 
