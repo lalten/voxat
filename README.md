@@ -11,7 +11,7 @@ noise removal) and use the result as **Voxat Mic** in Zoom, Meet, Discord, OBS a
 
 [![macOS 15+](https://img.shields.io/badge/macOS-15%2B-111?logo=apple&logoColor=white)](#install)
 [![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-native-111)](#install)
-[![License: MIT](https://img.shields.io/badge/license-MIT-3ddc97)](LICENSE)
+[![License: FCL-1.0-MIT](https://img.shields.io/badge/license-FCL--1.0--MIT-3ddc97)](LICENSE)
 
 <sub><i>Voxat</i>: "vox" with the Arabic plural ending <i>-āt</i>. Voices.</sub>
 
@@ -160,4 +160,7 @@ Everything else, including every Rust crate: [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The bundled driver is GPL-3.0 (BlackHole).
+[Fair Core License 1.0, MIT Future License](https://fcl.dev) (FCL-1.0-MIT), see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+The source is public and free to use, modify and share for anything except a competing commercial product, and each
+version becomes MIT two years after its release. Releases up to 0.1.1 are MIT.
+The bundled driver is GPL-3.0 (BlackHole).

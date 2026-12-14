@@ -23,7 +23,7 @@ rows = sorted((pkgs[i]["name"], pkgs[i]["version"], pkgs[i].get("license") or "s
 
 out = """# Third-party software
 
-Voxat is MIT licensed (see LICENSE). It builds on the work of these projects. Thank you.
+Voxat is licensed under FCL-1.0-MIT (see LICENSE). It builds on the work of these projects. Thank you.
 
 ## DeepFilterNet: built-in noise removal
 

@@ -75,6 +75,8 @@ mkdir -p "$APP/Contents/Resources/Licenses"
 cp "$ROOT/vendor/DeepFilterNet/LICENSE-MIT" "$APP/Contents/Resources/Licenses/DeepFilterNet-LICENSE-MIT.txt"
 cp "$ROOT/vendor/DeepFilterNet/LICENSE-APACHE" "$APP/Contents/Resources/Licenses/DeepFilterNet-LICENSE-APACHE.txt"
 cp "$ROOT/THIRD_PARTY.md" "$APP/Contents/Resources/Licenses/"
+cp "$ROOT/LICENSE" "$APP/Contents/Resources/Licenses/Voxat-LICENSE.md"
+cp "$ROOT/NOTICE" "$APP/Contents/Resources/Licenses/Voxat-NOTICE.txt"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

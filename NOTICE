@@ -5,8 +5,11 @@ The "Voxat Mic" audio driver is built from BlackHole (vendor/BlackHole,
 https://github.com/ExistentialAudio/BlackHole), which is licensed under the
 GNU General Public License v3.0. The driver binary (VoxatMic.driver, also
 bundled inside Voxat.app) is therefore distributed under GPL-3.0; see
-vendor/BlackHole/LICENSE. The MIT license above covers the rest of this
-repository.
+vendor/BlackHole/LICENSE. The rest of this repository is licensed under the
+Fair Core License, Version 1.0, MIT Future License (FCL-1.0-MIT; see LICENSE):
+each version becomes available under the MIT license two years after its
+release. Versions up to and including 0.1.1 were released under the MIT
+license and remain available under it.
 
 The built-in Noise Removal effect is DeepFilterNet (vendor/DeepFilterNet,
 https://github.com/Rikorose/DeepFilterNet) by Hendrik Schröter et al.,
